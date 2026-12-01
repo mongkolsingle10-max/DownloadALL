@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Release App Management</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Khmer:wght@400;500;600;700&family=Noto+Sans+Lao:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="page-header">
+      <div class="brand-group" id="brandHomeBtn" role="button" tabindex="0" title="Back to Release List">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/>
+            <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/>
+            <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/>
+            <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>Release App Management</h1>
+          <p id="publishedCount">0 releases published</p>
+        </div>
+      </div>
+
+      <div class="header-actions" id="headerActions">
+        <button type="button" class="btn-primary-pill" id="addReleaseBtn">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"/>
+            <line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+          <span>Add Release</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- VIEW 1: Release Table List -->
+    <main id="listView" class="card list-card">
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <div class="search-box">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input
+              type="text"
+              id="searchInput"
+              placeholder="Search by app name, platform, or version..."
+              autocomplete="off"
+            />
+          </div>
+
+          <div class="filter-box">
+            <svg class="filter-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
+            </svg>
+            <select id="platformFilter" aria-label="Filter by platform">
+              <option value="ALL">All Platforms</option>
+              <option value="ANDROID">ANDROID</option>
+              <option value="WINDOWS">WINDOWS</option>
+              <option value="IOS">IOS</option>
+              <option value="MACOS">MACOS</option>
+              <option value="LINUX">LINUX</option>
+              <option value="WEB">WEB</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="toolbar-right">
+          <label for="perPageSelect" class="per-page-label">Per page:</label>
+          <select id="perPageSelect" class="per-page-select">
+            <option value="5">5</option>
+            <option value="10" selected>10</option>
+            <option value="20">20</option>
+            <option value="50">50</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="release-table">
+          <thead>
+            <tr>
+              <th>RELEASE</th>
+              <th>PLATFORM</th>
+              <th>BUILD</th>
+              <th>RELEASE DATE</th>
+              <th>SIZE</th>
+              <th>FILE / LINK</th>
+              <th class="col-actions"></th>
+            </tr>
+          </thead>
+          <tbody id="releaseTableBody">
+            <!-- Populated by app.js -->
+          </tbody>
+        </table>
+      </div>
+
+      <div class="empty-state hidden" id="emptyState">
+        <div class="empty-icon">
+          <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+            <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+            <line x1="12" y1="22.08" x2="12" y2="12"/>
+          </svg>
+        </div>
+        <p class="empty-title">No releases found</p>
+        <p class="empty-sub">Try adjusting your search or platform filter, or publish a new release.</p>
+      </div>
+
+      <div class="pagination-bar" id="paginationBar">
+        <div class="pagination-info" id="paginationInfo">Showing 0 of 0 releases</div>
+        <div class="pagination-controls" id="paginationControls"></div>
+      </div>
+    </main>
+
+    <!-- VIEW 2: New / Edit Release Form -->
+    <section id="formView" class="card form-card hidden" aria-label="Release Form">
+      <div class="form-section-title" id="formTitle">NEW RELEASE</div>
+
+      <form id="releaseForm" novalidate>
+        <input type="hidden" id="editingId" value="" />
+
+        <!-- Row 1: App Name, Platform, Release Date -->
+        <div class="form-grid grid-3">
+          <div class="form-field">
+            <label for="appName">APP NAME <span class="req">*</span></label>
+            <input type="text" id="appName" placeholder="SOPPOS POS" required />
+          </div>
+
+          <div class="form-field">
+            <label for="platform">PLATFORM <span class="req">*</span></label>
+            <div class="select-wrap">
+              <select id="platform" required>
+                <option value="ANDROID">ANDROID</option>
+                <option value="WINDOWS">WINDOWS</option>
+                <option value="IOS">IOS</option>
+                <option value="MACOS">MACOS</option>
+                <option value="LINUX">LINUX</option>
+                <option value="WEB">WEB</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label for="releaseDate">RELEASE DATE</label>
+            <input type="date" id="releaseDate" />
+          </div>
+        </div>
+
+        <!-- Row 2: Version Name, Version Code, Min OS Version -->
+        <div class="form-grid grid-3">
+          <div class="form-field">
+            <label for="versionName">VERSION NAME <span class="req">*</span> (E.G. 2.4.1)</label>
+            <input type="text" id="versionName" placeholder="e.g. 2.4.1" required />
+          </div>
+
+          <div class="form-field">
+            <label for="versionCode">VERSION CODE</label>
+            <input type="text" id="versionCode" placeholder="e.g. 241" />
+          </div>
+
+          <div class="form-field">
+            <label for="minOsVersion">MIN OS VERSION</label>
+            <input type="text" id="minOsVersion" placeholder="e.g. Android 8.0" />
+          </div>
+        </div>
+
+        <!-- Row 3: Download URL, File Size -->
+        <div class="form-grid grid-2-1">
+          <div class="form-field">
+            <label for="downloadUrl">DOWNLOAD URL (USED IF NO APP FILE IS ATTACHED)</label>
+            <input type="url" id="downloadUrl" placeholder="https://..." />
+          </div>
+
+          <div class="form-field">
+            <label for="fileSize">FILE SIZE</label>
+            <input type="text" id="fileSize" placeholder="e.g. 48 MB" />
+          </div>
+        </div>
+
+        <!-- Row 4: App File Upload / Media Library -->
+        <div class="form-field app-file-field">
+          <label>APP FILE (APK / IPA / INSTALLER FROM MEDIA LIBRARY)</label>
+          <div class="file-attach-row">
+            <div id="attachedFileStatus" class="attached-status">
+              <span class="no-file-text">No file attached</span>
+            </div>
+
+            <input type="file" id="hiddenFileInput" class="hidden" accept=".apk,.ipa,.zip,.exe,.msi,.dmg,.pkg,.deb,.rpm,.AppImage,*/*" />
+
+            <button type="button" class="btn-outline-sm" id="uploadFileBtn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                <polyline points="17 8 12 3 7 8"/>
+                <line x1="12" y1="3" x2="12" y2="15"/>
+              </svg>
+              <span>Upload</span>
+            </button>
+
+            <button type="button" class="btn-outline-sm" id="browseLibraryBtn">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+              </svg>
+              <span>Browse library</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Row 5: Release Notes English & Khmer -->
+        <div class="form-grid grid-2">
+          <div class="form-field">
+            <div class="label-row">
+              <label for="notesEn">RELEASE NOTES (ENGLISH)</label>
+            </div>
+            <textarea id="notesEn" rows="4" placeholder="What's new in this version..."></textarea>
+          </div>
+
+          <div class="form-field">
+            <div class="label-row">
+              <label for="notesKm" class="label-normal">Release Notes (Khmer)</label>
+              <button type="button" class="btn-translate" data-target="notesKm" data-lang="km" title="Auto-translate from English to Khmer">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m5 8 6 6"/>
+                  <path d="m4 14 6-6 2-3"/>
+                  <path d="M2 5h12"/>
+                  <path d="M7 2h1"/>
+                  <path d="m22 22-5-10-5 10"/>
+                  <path d="M14 18h6"/>
+                </svg>
+              </button>
+            </div>
+            <textarea id="notesKm" rows="4" placeholder="កំណត់ត្រាការអាប់ដេត..."></textarea>
+          </div>
+        </div>
+
+        <!-- Row 6: Release Notes Vietnamese, Chinese, Lao -->
+        <div class="form-grid grid-3">
+          <div class="form-field">
+            <div class="label-row">
+              <label for="notesVi" class="label-normal">Ghi chú phát hành (Tiếng Việt)</label>
+              <button type="button" class="btn-translate" data-target="notesVi" data-lang="vi" title="Auto-translate from English to Vietnamese">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m5 8 6 6"/>
+                  <path d="m4 14 6-6 2-3"/>
+                  <path d="M2 5h12"/>
+                  <path d="M7 2h1"/>
+                  <path d="m22 22-5-10-5 10"/>
+                  <path d="M14 18h6"/>
+                </svg>
+              </button>
+            </div>
+            <textarea id="notesVi" rows="4" placeholder="Ghi chú cập nhật..."></textarea>
+          </div>
+
+          <div class="form-field">
+            <div class="label-row">
+              <label for="notesZh" class="label-normal">发布说明 (中文)</label>
+              <button type="button" class="btn-translate" data-target="notesZh" data-lang="zh-CN" title="Auto-translate from English to Chinese">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m5 8 6 6"/>
+                  <path d="m4 14 6-6 2-3"/>
+                  <path d="M2 5h12"/>
+                  <path d="M7 2h1"/>
+                  <path d="m22 22-5-10-5 10"/>
+                  <path d="M14 18h6"/>
+                </svg>
+              </button>
+            </div>
+            <textarea id="notesZh" rows="4" placeholder="更新说明..."></textarea>
+          </div>
+
+          <div class="form-field">
+            <div class="label-row">
+              <label for="notesLo" class="label-normal">ບັນທຶກການປ່ອຍ (ພາສາລາວ)</label>
+              <button type="button" class="btn-translate" data-target="notesLo" data-lang="lo" title="Auto-translate from English to Lao">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m5 8 6 6"/>
+                  <path d="m4 14 6-6 2-3"/>
+                  <path d="M2 5h12"/>
+                  <path d="M7 2h1"/>
+                  <path d="m22 22-5-10-5 10"/>
+                  <path d="M14 18h6"/>
+                </svg>
+              </button>
+            </div>
+            <textarea id="notesLo" rows="4" placeholder="ບັນທຶກການອັບເດດ..."></textarea>
+          </div>
+        </div>
+
+        <!-- Row 7: Force update checkbox -->
+        <div class="checkbox-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="forceUpdate" />
+            <span>Force update (users must upgrade to this version)</span>
+          </label>
+        </div>
+
+        <!-- Form Footer Actions -->
+        <div class="form-footer">
+          <button type="button" class="btn-ghost" id="cancelFormBtn">Cancel</button>
+          <button type="submit" class="btn-primary" id="submitFormBtn">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12"/>
+            </svg>
+            <span id="submitBtnText">Create</span>
+          </button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- Media Library Modal -->
+  <div class="modal-backdrop hidden" id="mediaModal" role="dialog" aria-modal="true" aria-labelledby="mediaModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="mediaModalTitle">Media Library</h2>
+          <p class="modal-sub">Select an APK, IPA, ZIP, or installer file to attach to this release.</p>
+        </div>
+        <button type="button" class="icon-btn" id="closeMediaModalBtn" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="modal-toolbar">
+        <div class="search-box modal-search">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"/>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+          </svg>
+          <input type="text" id="mediaSearchInput" placeholder="Search files in media library..." />
+        </div>
+        <button type="button" class="btn-primary-sm" id="modalUploadBtn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="17 8 12 3 7 8"/>
+            <line x1="12" y1="3" x2="12" y2="15"/>
+          </svg>
+          <span>Upload New File</span>
+        </button>
+      </div>
+
+      <div class="media-list" id="mediaListContainer">
+        <!-- Populated by app.js -->
+      </div>
+    </div>
+  </div>
+
+  <!-- Release Details Modal -->
+  <div class="modal-backdrop hidden" id="detailModal" role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
+    <div class="modal-card modal-lg">
+      <div class="modal-header">
+        <div class="detail-title-wrap">
+          <h2 id="detailModalTitle">Release Details</h2>
+          <div id="detailBadges" class="detail-badges"></div>
+        </div>
+        <button type="button" class="icon-btn" id="closeDetailModalBtn" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="detail-body" id="detailBody"></div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn-ghost" id="detailCloseBtn">Close</button>
+        <div class="detail-footer-actions">
+          <button type="button" class="btn-outline-sm" id="detailEditBtn">Edit Release</button>
+          <button type="button" class="btn-primary" id="detailDownloadBtn">Download</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div class="modal-backdrop hidden" id="deleteModal" role="dialog" aria-modal="true" aria-labelledby="deleteModalTitle">
+    <div class="modal-card modal-sm">
+      <div class="modal-header">
+        <h2 id="deleteModalTitle">Delete Release</h2>
+        <button type="button" class="icon-btn" id="closeDeleteModalBtn" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"/>
+            <line x1="6" y1="6" x2="18" y2="18"/>
+          </svg>
+        </button>
+      </div>
+      <p class="delete-message" id="deleteMessage">Are you sure you want to delete this release?</p>
+      <div class="modal-footer">
+        <button type="button" class="btn-ghost" id="cancelDeleteBtn">Cancel</button>
+        <button type="button" class="btn-danger" id="confirmDeleteBtn">Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+  <script src="js/seed.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

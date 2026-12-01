@@ -1,0 +1,13 @@
+# SQLite runtime journal files
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Uploaded runtime installer binaries
+uploads/*
+!uploads/.gitkeep
+
+# OS files
+Thumbs.db
+.DS_Store
+desktop.ini
