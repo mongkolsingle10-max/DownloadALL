@@ -14,6 +14,7 @@
   let mode = 'browser'; // 'supabase' | 'sqlite' | 'browser'
   let dbInfo = null;
   let activeSb = null; // { url, anonKey, bucket, fromFile }
+  let lastSbError = '';
   let dbPromise = null;
   let memoryReleases = null;
   let memoryMedia = null;
@@ -75,13 +76,13 @@
   }
 
   function sbHeaders(sb, extra) {
-    return Object.assign(
-      {
-        apikey: sb.anonKey,
-        Authorization: 'Bearer ' + sb.anonKey
-      },
-      extra || {}
-    );
+    const base = { apikey: sb.anonKey };
+    // Legacy JWT anon keys (eyJ...) also require Authorization: Bearer;
+    // new Supabase publishable keys (sb_publishable_...) authenticate via apikey directly.
+    if (!sb.anonKey.startsWith('sb_publishable_')) {
+      base.Authorization = 'Bearer ' + sb.anonKey;
+    }
+    return Object.assign(base, extra || {});
   }
 
   function mapReleaseFromDb(row) {
@@ -244,6 +245,7 @@
 
   async function init() {
     // Priority 1: Supabase Cloud Database
+    lastSbError = '';
     const sb = getConfiguredSupabase();
     if (sb) {
       try {
@@ -253,7 +255,8 @@
         dbInfo = { mode: 'supabase', url: sb.url, bucket: sb.bucket };
         return mode;
       } catch (err) {
-        console.warn('Supabase connection check failed, falling back:', err.message);
+        lastSbError = err && err.message ? err.message : String(err);
+        console.warn('Supabase connection check failed, falling back:', lastSbError);
       }
     }
 
@@ -746,6 +749,7 @@
     init,
     getMode: () => mode,
     getDbInfo: () => dbInfo,
+    getLastSupabaseError: () => lastSbError,
     getSupabaseConfig: () => getConfiguredSupabase(),
     testSupabaseConnection,
     saveSupabaseConfig,

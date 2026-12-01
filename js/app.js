@@ -964,10 +964,14 @@
     els.sbKeyInput.value = sbCfg ? sbCfg.anonKey : '';
     els.sbBucketInput.value = sbCfg ? sbCfg.bucket : 'app-releases';
 
+    const lastErr = window.ReleaseStorage.getLastSupabaseError ? window.ReleaseStorage.getLastSupabaseError() : '';
     els.dbModeBanner.className = 'db-mode-banner ' + mode;
     if (mode === 'supabase') {
       els.dbModeBanner.textContent = 'Connected to Supabase Cloud Database. Releases & metadata sync globally for all visitors.';
       els.disconnectDbBtn.classList.toggle('hidden', Boolean(sbCfg && sbCfg.fromFile));
+    } else if (lastErr) {
+      els.dbModeBanner.textContent = `Supabase not ready yet (${lastErr}). Please run database/supabase_schema.sql in Supabase SQL Editor, then refresh!`;
+      els.disconnectDbBtn.classList.add('hidden');
     } else if (mode === 'sqlite') {
       els.dbModeBanner.textContent = 'Using Local SQLite (database/release_app.db). Connect Supabase to share data when hosted online.';
       els.disconnectDbBtn.classList.add('hidden');
