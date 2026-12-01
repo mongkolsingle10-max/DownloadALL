@@ -1,6 +1,5 @@
 // Free Cloudflare Worker — Streaming CORS Proxy for GitHub Releases Asset Uploads
-// Deploy in 1 minute at https://dash.cloudflare.com -> Workers & Pages -> Create Worker -> Paste this code -> Deploy.
-// Then paste your Worker URL (e.g. https://github-upload-proxy.yourname.workers.dev) into js/config.js -> GITHUB_UPLOAD_PROXY_URL.
+// Strictly restricted to https://uploads.github.com/repos/.../releases/.../assets
 
 const ALLOWED_UPLOAD_URL =
   /^https:\/\/uploads\.github\.com\/repos\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+\/releases\/\d+\/assets\?name=.+$/;
@@ -8,7 +7,7 @@ const ALLOWED_UPLOAD_URL =
 function corsHeaders(origin) {
   return {
     'Access-Control-Allow-Origin': origin || '*',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, X-GitHub-Token, X-Upload-Url',
     'Access-Control-Max-Age': '86400'
   };
@@ -20,6 +19,13 @@ export default {
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeaders(origin) });
+    }
+
+    if (request.method === 'GET') {
+      return new Response(JSON.stringify({ status: 'ok', service: 'github-upload-proxy' }), {
+        status: 200,
+        headers: { ...corsHeaders(origin), 'Content-Type': 'application/json' }
+      });
     }
 
     if (request.method !== 'POST') {
@@ -34,6 +40,7 @@ export default {
     const token = request.headers.get('X-GitHub-Token') || '';
 
     if (!ALLOWED_UPLOAD_URL.test(uploadUrl)) {
+      console.warn(JSON.stringify({ event: 'invalid_upload_url', origin }));
       return new Response(JSON.stringify({ error: 'Invalid GitHub Releases upload URL' }), {
         status: 400,
         headers: { ...corsHeaders(origin), 'Content-Type': 'application/json' }
@@ -41,6 +48,7 @@ export default {
     }
 
     if (!token) {
+      console.warn(JSON.stringify({ event: 'missing_token', origin }));
       return new Response(JSON.stringify({ error: 'Missing X-GitHub-Token header' }), {
         status: 401,
         headers: { ...corsHeaders(origin), 'Content-Type': 'application/json' }
@@ -65,6 +73,14 @@ export default {
       headers: upstreamHeaders,
       body: request.body
     });
+
+    console.log(
+      JSON.stringify({
+        event: 'github_asset_upload',
+        status: ghRes.status,
+        contentLength: contentLength || null
+      })
+    );
 
     const bodyText = await ghRes.text();
     return new Response(bodyText, {

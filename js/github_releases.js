@@ -140,9 +140,11 @@
   }
 
   async function resolveUploadEndpoint(cfg) {
-    if (cfg.proxyUrl) return cfg.proxyUrl;
+    // Prefer local streaming proxy on localhost:8080 (supports up to 2 GB/file),
+    // otherwise use the deployed Cloudflare Worker proxy (supports hosted GitHub Pages / Vercel / Netlify).
     const localProxy = await detectLocalUploadProxy();
     if (localProxy) return localProxy;
+    if (cfg.proxyUrl) return cfg.proxyUrl;
     return '';
   }
 

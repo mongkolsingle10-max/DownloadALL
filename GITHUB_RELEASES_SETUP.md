@@ -24,11 +24,7 @@
 
 ---
 
-## ជំហានទី ៣ (ស្រេចចិត្ត)៖ ចង់ចុច Upload ផ្ទាល់លើ Link Website ដែល Host (GitHub Pages / Vercel)
-ដោយសារ `uploads.github.com` របស់ GitHub ប្លុក browser CORS ដូច្នេះ៖
-- **បើ Upload ពី `http://localhost:8080` (`start.bat`):** ដើរស្រាប់ **100% រហូតដល់ 2 GB** (ប្រើ Proxy ក្នុង `server.ps1` ដោយស្វ័យប្រវត្តិ) ហើយទិន្នន័យលោតឡើង Website ដែល Host ភ្លាមៗតាមរយៈ Supabase!
-- **បើចង់ចុច Upload ផ្ទាល់លើ Website ដែល Host (ដូច GitHub Pages / Vercel):**
-  1. ចូល https://dash.cloudflare.com → **Workers & Pages → Create Worker** (Free!)
-  2. Copy កូដទាំងអស់ពី `cloudflare-worker/github-upload-proxy.js` → Paste → ចុច **Deploy**
-  3. Copy Worker URL (ឧ. `https://github-upload-proxy.xxx.workers.dev`) មកដាក់ក្នុង `UPLOAD PROXY URL` (ឬ `GITHUB_UPLOAD_PROXY_URL` ក្នុង `js/config.js`)!
-  4. ឬវិធីងាយបំផុតដោយគ្មាន Worker៖ Drag & Drop ឯកសារលើ https://github.com/mongkolsingle10-max/DownloadALL/releases ហើយចុច **Browse library → Sync GitHub** ក្នុង Website!
+## ជំហានទី ៣៖ ប្រើលើ Website ដែល Host (បាន Deploy Cloudflare Worker រួចស្រាប់!)
+- **Cloudflare Worker Proxy** ត្រូវបាន Deploy រួចជាស្រេចនៅ `https://github-upload-proxy.mongkolsingle10.workers.dev` និងដាក់ភ្ជាប់រួចក្នុង `js/config.js`!
+- បងអាចចុច **Upload** ផ្ទាល់ពីលើ Website ដែល Host (GitHub Pages / Vercel / Netlify) បានភ្លាមៗ (Cloudflare Free Plan គាំទ្ររហូតដល់ **100 MB / ឯកសារ** — ល្មមសម្រាប់ APK 67 MB!)។
+- សម្រាប់ឯកសារធំជាង 100 MB (រហូតដល់ **2 GB**): បងអាច Upload តាម `http://localhost:8080` (`start.bat`) ឬ Drag & Drop លើ https://github.com/mongkolsingle10-max/DownloadALL/releases ហើយចុច **Browse library → Sync GitHub**!

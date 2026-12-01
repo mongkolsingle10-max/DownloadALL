@@ -10,9 +10,8 @@ window.APP_CONFIG = {
   // GitHub Releases (Free unlimited storage, up to 2 GB per APK / IPA / ZIP file!)
   GITHUB_REPO: 'mongkolsingle10-max/DownloadALL',
   GITHUB_RELEASE_TAG: 'app-files',
-  // Optional for hosted website (GitHub Pages / Vercel / Netlify): paste your free Cloudflare Worker URL
-  // (Not needed when running locally via start.bat / http://localhost:8080)
-  GITHUB_UPLOAD_PROXY_URL: '',
+  // Live Cloudflare Worker streaming proxy deployed to your account (enables direct Upload from hosted website!)
+  GITHUB_UPLOAD_PROXY_URL: 'https://github-upload-proxy.mongkolsingle10.workers.dev',
 
   // Google Drive (Optional — Free 15 GB storage)
   GOOGLE_CLIENT_ID: '',
