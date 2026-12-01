@@ -180,7 +180,8 @@
         <div class="form-grid grid-2-1">
           <div class="form-field">
             <label for="downloadUrl">DOWNLOAD URL (USED IF NO APP FILE IS ATTACHED)</label>
-            <input type="url" id="downloadUrl" placeholder="https://..." />
+            <input type="url" id="downloadUrl" placeholder="https://... (supports Google Drive share links)" />
+            <span class="drive-link-hint hidden" id="driveLinkHint">✓ Google Drive link detected — auto-converts to direct download</span>
           </div>
 
           <div class="form-field">
@@ -214,6 +215,15 @@
               </svg>
               <span>Browse library</span>
             </button>
+          </div>
+          <div class="upload-progress-wrap hidden" id="uploadProgressWrap">
+            <div class="upload-progress-meta">
+              <span id="uploadProgressLabel">Uploading...</span>
+              <span id="uploadProgressPct">0%</span>
+            </div>
+            <div class="upload-progress-track">
+              <div class="upload-progress-fill" id="uploadProgressFill" style="width: 0%"></div>
+            </div>
           </div>
         </div>
 
@@ -344,6 +354,14 @@
           </svg>
           <input type="text" id="mediaSearchInput" placeholder="Search files in media library..." />
         </div>
+        <button type="button" class="btn-outline-sm hidden" id="syncDriveBtn" title="Sync files from your Google Drive folder">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10"/>
+            <polyline points="1 20 1 14 7 14"/>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+          </svg>
+          <span>Sync Drive</span>
+        </button>
         <button type="button" class="btn-primary-sm" id="modalUploadBtn">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
@@ -408,13 +426,13 @@
     </div>
   </div>
 
-  <!-- Cloud Database (Supabase) Settings Modal -->
+  <!-- Cloud Settings Modal (Supabase Database + Google Drive File Storage) -->
   <div class="modal-backdrop hidden" id="dbModal" role="dialog" aria-modal="true" aria-labelledby="dbModalTitle">
     <div class="modal-card modal-lg">
       <div class="modal-header">
         <div>
-          <h2 id="dbModalTitle">Cloud Database (Supabase)</h2>
-          <p class="modal-sub">Connect Supabase so everyone on your hosted website can upload, edit, delete, and download releases.</p>
+          <h2 id="dbModalTitle">Cloud Database &amp; Google Drive</h2>
+          <p class="modal-sub">Connect Supabase (database) and Google Drive (free 15 GB storage for 67 MB+ APK/ZIP files).</p>
         </div>
         <button type="button" class="icon-btn" id="closeDbModalBtn" aria-label="Close">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -424,7 +442,44 @@
         </button>
       </div>
 
-      <form id="dbSettingsForm" class="db-modal-body" novalidate>
+      <div class="cloud-tabs" id="cloudTabs">
+        <button type="button" class="cloud-tab-btn active" data-cloud-tab="gdrive">Google Drive Storage</button>
+        <button type="button" class="cloud-tab-btn" data-cloud-tab="supabase">Supabase Database</button>
+      </div>
+
+      <!-- TAB 1: Google Drive Storage -->
+      <form id="gdriveSettingsForm" class="db-modal-body" novalidate>
+        <div class="db-mode-banner" id="gdModeBanner"></div>
+
+        <div class="form-field">
+          <label for="gdClientIdInput">GOOGLE OAUTH CLIENT ID <span class="req">*</span></label>
+          <input type="text" id="gdClientIdInput" placeholder="1234567890-abcdefg.apps.googleusercontent.com" autocomplete="off" />
+        </div>
+
+        <div class="form-field">
+          <label for="gdFolderInput">GOOGLE DRIVE FOLDER ID OR URL (OPTIONAL)</label>
+          <input type="text" id="gdFolderInput" placeholder="https://drive.google.com/drive/folders/... (blank = auto-create folder)" autocomplete="off" />
+        </div>
+
+        <div class="db-tip-box">
+          <strong>Large APKs (67 MB+):</strong> When Google Drive is connected, clicking <strong>Upload</strong> sends files directly to Google Drive (free 15 GB, no 50 MB limit), auto-shares a public download link, and saves it to your database. See <code>GOOGLE_DRIVE_SETUP.md</code> for the 3-minute setup.
+        </div>
+
+        <div class="modal-footer db-modal-footer">
+          <div class="db-footer-left">
+            <button type="button" class="btn-outline-sm" id="copyConfigBtnGd">Copy js/config.js</button>
+            <button type="button" class="btn-outline-sm hidden" id="gdSyncNowBtn">Sync Folder</button>
+            <button type="button" class="btn-ghost danger-text hidden" id="disconnectGdBtn">Disconnect</button>
+          </div>
+          <div class="detail-footer-actions">
+            <button type="button" class="btn-ghost" id="cancelGdModalBtn">Close</button>
+            <button type="submit" class="btn-primary" id="saveGdSettingsBtn">Connect Google Drive</button>
+          </div>
+        </div>
+      </form>
+
+      <!-- TAB 2: Supabase Database -->
+      <form id="dbSettingsForm" class="db-modal-body hidden" novalidate>
         <div class="db-mode-banner" id="dbModeBanner"></div>
 
         <div class="form-field">
@@ -443,7 +498,7 @@
         </div>
 
         <div class="db-tip-box">
-          <strong>Setup tip:</strong> Run <code>database/supabase_schema.sql</code> once in your Supabase SQL Editor to create tables &amp; the <code>app-releases</code> storage bucket. To make every visitor connect automatically when hosted on GitHub Pages / Vercel / Netlify, paste the keys into <code>js/config.js</code>.
+          <strong>Setup tip:</strong> Run <code>database/supabase_schema.sql</code> once in your Supabase SQL Editor. To make every visitor connect automatically on GitHub Pages / Vercel / Netlify, paste the config into <code>js/config.js</code>.
         </div>
 
         <div class="modal-footer db-modal-footer">
@@ -463,7 +518,9 @@
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="js/config.js"></script>
+  <script src="js/gdrive.js"></script>
   <script src="js/seed.js"></script>
   <script src="js/storage.js"></script>
   <script src="js/app.js"></script>

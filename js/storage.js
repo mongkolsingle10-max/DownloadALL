@@ -410,8 +410,91 @@
     }
   }
 
-  async function uploadFile(file) {
+  async function registerExternalMedia(mediaItem) {
+    if (mode === 'supabase' && activeSb) {
+      const mediaRow = {
+        id: mediaItem.id,
+        name: mediaItem.name,
+        stored_name: mediaItem.storedName || '',
+        url: mediaItem.url || '',
+        mime_type: mediaItem.mimeType || 'application/octet-stream',
+        size_bytes: Number(mediaItem.sizeBytes || 0),
+        size_label: mediaItem.sizeLabel || formatBytes(mediaItem.sizeBytes),
+        is_seed: false,
+        uploaded_at: mediaItem.uploadedAt || new Date().toISOString()
+      };
+      const rows = await sbRequest(activeSb, '/rest/v1/media_files?on_conflict=id', {
+        method: 'POST',
+        headers: sbHeaders(activeSb, {
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=representation'
+        }),
+        body: JSON.stringify(mediaRow)
+      });
+      return Array.isArray(rows) && rows[0] ? mapMediaFromDb(rows[0]) : mapMediaFromDb(mediaRow);
+    }
+
+    if (mode === 'sqlite') {
+      const res = await fetch('/api/media/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(mediaItem)
+      });
+      if (!res.ok) throw new Error('Failed to register media in SQLite');
+      return await res.json();
+    }
+
+    const list = await getMedia();
+    const existingIdx = list.findIndex((m) => m.id === mediaItem.id);
+    if (existingIdx !== -1) {
+      list[existingIdx] = mediaItem;
+    } else {
+      list.unshift(mediaItem);
+    }
+    localStorage.setItem(KEY_MEDIA, JSON.stringify(list));
+    return mediaItem;
+  }
+
+  async function syncGoogleDriveMedia() {
+    if (!window.GoogleDriveClient || !window.GoogleDriveClient.isConfigured()) {
+      throw new Error('Google Drive is not configured yet.');
+    }
+    const driveFiles = await window.GoogleDriveClient.listFolderFiles();
+    for (const f of driveFiles) {
+      await registerExternalMedia({
+        id: 'gdrive-' + f.driveFileId,
+        name: f.name,
+        storedName: 'gdrive:' + f.driveFileId,
+        url: f.url,
+        mimeType: f.mimeType,
+        sizeBytes: f.sizeBytes,
+        sizeLabel: formatBytes(f.sizeBytes),
+        isSeed: false,
+        uploadedAt: f.uploadedAt
+      });
+    }
+    return { syncedCount: driveFiles.length, media: await getMedia() };
+  }
+
+  async function uploadFile(file, onProgress) {
     const sizeLabel = formatBytes(file.size);
+
+    // Route file upload to Google Drive whenever Google Drive is configured (handles 67 MB+ / GB+ files!)
+    if (window.GoogleDriveClient && window.GoogleDriveClient.isConfigured()) {
+      const uploaded = await window.GoogleDriveClient.uploadFile(file, onProgress);
+      const mediaItem = {
+        id: 'gdrive-' + uploaded.driveFileId,
+        name: uploaded.name,
+        storedName: 'gdrive:' + uploaded.driveFileId,
+        url: uploaded.url,
+        mimeType: uploaded.mimeType,
+        sizeBytes: uploaded.sizeBytes,
+        sizeLabel: formatBytes(uploaded.sizeBytes) || sizeLabel,
+        isSeed: false,
+        uploadedAt: uploaded.uploadedAt
+      };
+      return await registerExternalMedia(mediaItem);
+    }
 
     if (mode === 'supabase' && activeSb) {
       const id = 'media-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
@@ -497,6 +580,21 @@
   }
 
   async function deleteMedia(mediaItem) {
+    // If stored in Google Drive, remove from Google Drive too when signed in/configured
+    if (
+      mediaItem.storedName &&
+      mediaItem.storedName.startsWith('gdrive:') &&
+      window.GoogleDriveClient &&
+      window.GoogleDriveClient.isConfigured()
+    ) {
+      const driveFileId = mediaItem.storedName.slice(7);
+      try {
+        await window.GoogleDriveClient.deleteFile(driveFileId);
+      } catch (err) {
+        console.warn('Could not delete file from Google Drive:', err.message);
+      }
+    }
+
     if (mode === 'supabase' && activeSb) {
       // Delete metadata row (FK ON DELETE SET NULL unlinks releases automatically)
       await sbRequest(activeSb, '/rest/v1/media_files?id=eq.' + encodeURIComponent(mediaItem.id), {
@@ -504,8 +602,8 @@
         headers: sbHeaders(activeSb)
       });
 
-      // Delete binary from Supabase Storage if not seed
-      if (mediaItem.storedName) {
+      // Delete binary from Supabase Storage if stored in Supabase bucket
+      if (mediaItem.storedName && !mediaItem.storedName.startsWith('gdrive:')) {
         const bucket = encodeURIComponent(activeSb.bucket);
         try {
           await fetch(`${activeSb.url}/storage/v1/object/${bucket}`, {
@@ -542,6 +640,14 @@
     if (release.fileId) {
       const media = mediaList.find((m) => m.id === release.fileId);
       if (media) {
+        // Google Drive hosted file (works in any DB mode!)
+        if (media.storedName && media.storedName.startsWith('gdrive:') && media.url) {
+          const directUrl = window.GoogleDriveClient
+            ? window.GoogleDriveClient.toDirectDownloadUrl(media.url)
+            : media.url;
+          window.open(directUrl, '_blank', 'noopener,noreferrer');
+          return { ok: true, message: 'Downloading ' + media.name + ' from Google Drive...' };
+        }
         if (mode === 'supabase' && media.url) {
           const dlUrl = media.url + (media.url.includes('?') ? '&' : '?') + 'download=' + encodeURIComponent(media.name);
           const a = document.createElement('a');
@@ -581,8 +687,12 @@
     }
 
     if (release.downloadUrl) {
-      window.open(release.downloadUrl, '_blank', 'noopener,noreferrer');
-      return { ok: true, message: 'Opening download link...' };
+      const targetUrl = window.GoogleDriveClient
+        ? window.GoogleDriveClient.toDirectDownloadUrl(release.downloadUrl)
+        : release.downloadUrl;
+      window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      const isDrive = release.downloadUrl.includes('drive.google.com');
+      return { ok: true, message: isDrive ? 'Starting Google Drive direct download...' : 'Opening download link...' };
     }
 
     const sampleName = release.fileName || `${release.appName}-v${release.versionName}`;
@@ -608,6 +718,7 @@
     deleteRelease,
     getMedia,
     uploadFile,
+    syncGoogleDriveMedia,
     deleteMedia,
     downloadRelease
   };

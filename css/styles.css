@@ -210,6 +210,84 @@ body {
   color: var(--red-hover);
 }
 
+.cloud-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 12px 24px 0;
+  border-bottom: 1px solid #f1f4f9;
+}
+
+.cloud-tab-btn {
+  padding: 9px 14px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  margin-bottom: -1px;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.cloud-tab-btn:hover {
+  color: var(--text-primary);
+}
+
+.cloud-tab-btn.active {
+  color: var(--blue-primary);
+  border-bottom-color: var(--blue-primary);
+}
+
+.drive-link-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #059669;
+}
+
+.upload-progress-wrap {
+  margin-top: 10px;
+  max-width: 460px;
+}
+
+.upload-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+
+.upload-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background-color: #e5e7eb;
+  overflow: hidden;
+}
+
+.upload-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #1d64f2, #10b981);
+  border-radius: 999px;
+  transition: width 0.15s ease;
+}
+
+.gdrive-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background-color: #ecfdf5;
+  color: #059669;
+  margin-left: 6px;
+}
+
 .btn-primary-pill {
   display: inline-flex;
   align-items: center;

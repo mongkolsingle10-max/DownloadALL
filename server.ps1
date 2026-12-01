@@ -315,6 +315,36 @@ WHERE id = @id;
                 continue
             }
 
+            # POST /api/media/register (register external/Google Drive file metadata in SQLite media_files)
+            if ($rawPath -eq "/api/media/register" -and $method -eq "POST") {
+                $body = Read-RequestBodyString $request | ConvertFrom-Json
+                if ([string]::IsNullOrWhiteSpace($body.id) -or [string]::IsNullOrWhiteSpace($body.name)) {
+                    Write-JsonResponse $response '{"error":"id and name are required"}' 400
+                    continue
+                }
+                $now = if ([string]::IsNullOrWhiteSpace($body.uploadedAt)) { (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ") } else { [string]$body.uploadedAt }
+                $sizeBytes = if ($null -ne $body.sizeBytes) { [long]$body.sizeBytes } else { 0 }
+                $sizeLabel = if (-not [string]::IsNullOrWhiteSpace($body.sizeLabel)) { [string]$body.sizeLabel } else { Format-ByteSize $sizeBytes }
+                $p = New-SqlParams @{
+                    id          = [string]$body.id
+                    name        = [string]$body.name
+                    stored_name = [string]$body.storedName
+                    url         = [string]$body.url
+                    mime_type   = if ([string]::IsNullOrWhiteSpace($body.mimeType)) { "application/octet-stream" } else { [string]$body.mimeType }
+                    size_bytes  = $sizeBytes
+                    size_label  = $sizeLabel
+                    is_seed     = 0
+                    uploaded_at = $now
+                }
+                [SqliteNative]::ExecuteNonQuery($DbPath, @"
+INSERT OR REPLACE INTO media_files (id, name, stored_name, url, mime_type, size_bytes, size_label, is_seed, uploaded_at)
+VALUES (@id, @name, @stored_name, @url, @mime_type, @size_bytes, @size_label, @is_seed, @uploaded_at);
+"@, $p) | Out-Null
+                $saved = ([SqliteNative]::Query($DbPath, "SELECT * FROM media_files WHERE id = @id;", (New-SqlParams @{ id = [string]$body.id })))[0]
+                Write-JsonResponse $response ((Map-MediaRow $saved) | ConvertTo-Json -Depth 5 -Compress) 201
+                continue
+            }
+
             # POST /api/upload (saves binary to uploads/ AND inserts record into SQLite media_files)
             if ($rawPath -eq "/api/upload" -and $method -eq "POST") {
                 $origName = [System.Uri]::UnescapeDataString($request.Headers["X-File-Name"])

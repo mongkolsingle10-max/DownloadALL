@@ -58,8 +58,15 @@
     mediaModal: document.getElementById('mediaModal'),
     closeMediaModalBtn: document.getElementById('closeMediaModalBtn'),
     mediaSearchInput: document.getElementById('mediaSearchInput'),
+    syncDriveBtn: document.getElementById('syncDriveBtn'),
     modalUploadBtn: document.getElementById('modalUploadBtn'),
     mediaListContainer: document.getElementById('mediaListContainer'),
+
+    driveLinkHint: document.getElementById('driveLinkHint'),
+    uploadProgressWrap: document.getElementById('uploadProgressWrap'),
+    uploadProgressLabel: document.getElementById('uploadProgressLabel'),
+    uploadProgressPct: document.getElementById('uploadProgressPct'),
+    uploadProgressFill: document.getElementById('uploadProgressFill'),
 
     detailModal: document.getElementById('detailModal'),
     detailModalTitle: document.getElementById('detailModalTitle'),
@@ -82,6 +89,16 @@
     dbModal: document.getElementById('dbModal'),
     closeDbModalBtn: document.getElementById('closeDbModalBtn'),
     cancelDbModalBtn: document.getElementById('cancelDbModalBtn'),
+    cloudTabs: document.getElementById('cloudTabs'),
+    gdriveSettingsForm: document.getElementById('gdriveSettingsForm'),
+    gdModeBanner: document.getElementById('gdModeBanner'),
+    gdClientIdInput: document.getElementById('gdClientIdInput'),
+    gdFolderInput: document.getElementById('gdFolderInput'),
+    copyConfigBtnGd: document.getElementById('copyConfigBtnGd'),
+    gdSyncNowBtn: document.getElementById('gdSyncNowBtn'),
+    disconnectGdBtn: document.getElementById('disconnectGdBtn'),
+    cancelGdModalBtn: document.getElementById('cancelGdModalBtn'),
+    saveGdSettingsBtn: document.getElementById('saveGdSettingsBtn'),
     dbSettingsForm: document.getElementById('dbSettingsForm'),
     dbModeBanner: document.getElementById('dbModeBanner'),
     sbUrlInput: document.getElementById('sbUrlInput'),
@@ -332,6 +349,12 @@
     }
   }
 
+  function updateDriveLinkHint() {
+    const val = els.downloadUrl.value.trim();
+    const isDrive = Boolean(window.GoogleDriveClient && window.GoogleDriveClient.extractFileIdFromUrl(val));
+    els.driveLinkHint.classList.toggle('hidden', !isDrive);
+  }
+
   function openNewReleaseForm() {
     els.releaseForm.reset();
     clearInputErrors();
@@ -342,6 +365,8 @@
     els.platform.value = 'ANDROID';
     state.attachedFile = null;
     renderAttachedFileStatus();
+    updateDriveLinkHint();
+    els.uploadProgressWrap.classList.add('hidden');
     switchView('form');
     els.versionName.focus();
   }
@@ -381,6 +406,8 @@
     }
 
     renderAttachedFileStatus();
+    updateDriveLinkHint();
+    els.uploadProgressWrap.classList.add('hidden');
     switchView('form');
   }
 
@@ -453,17 +480,38 @@
      =========================== */
   async function handleFileSelected(file) {
     if (!file) return;
+    const isDrive = Boolean(window.GoogleDriveClient && window.GoogleDriveClient.isConfigured());
     try {
-      showToast(`Uploading ${file.name}...`, 'info');
-      const mediaItem = await window.ReleaseStorage.uploadFile(file);
+      els.uploadProgressWrap.classList.remove('hidden');
+      els.uploadProgressLabel.textContent = isDrive
+        ? `Uploading "${file.name}" to Google Drive...`
+        : `Uploading "${file.name}"...`;
+      els.uploadProgressPct.textContent = '0%';
+      els.uploadProgressFill.style.width = '5%';
+
+      const mediaItem = await window.ReleaseStorage.uploadFile(file, (pct) => {
+        els.uploadProgressPct.textContent = pct + '%';
+        els.uploadProgressFill.style.width = Math.max(5, pct) + '%';
+      });
+
+      els.uploadProgressPct.textContent = '100%';
+      els.uploadProgressFill.style.width = '100%';
+      setTimeout(() => els.uploadProgressWrap.classList.add('hidden'), 900);
+
       state.media = await window.ReleaseStorage.getMedia();
       attachMediaItem(mediaItem);
-      showToast(`Uploaded "${mediaItem.name}" (${mediaItem.sizeLabel})`, 'success');
+      showToast(
+        isDrive
+          ? `Uploaded "${mediaItem.name}" (${mediaItem.sizeLabel}) to Google Drive!`
+          : `Uploaded "${mediaItem.name}" (${mediaItem.sizeLabel})`,
+        'success'
+      );
       if (!els.mediaModal.classList.contains('hidden')) {
         renderMediaLibrary();
       }
     } catch (err) {
       console.error(err);
+      els.uploadProgressWrap.classList.add('hidden');
       showToast(err && err.message ? err.message : 'Failed to upload file.', 'error');
     }
   }
@@ -482,12 +530,28 @@
 
   function openMediaModal() {
     els.mediaSearchInput.value = '';
+    const isDrive = Boolean(window.GoogleDriveClient && window.GoogleDriveClient.isConfigured());
+    els.syncDriveBtn.classList.toggle('hidden', !isDrive);
     renderMediaLibrary();
     els.mediaModal.classList.remove('hidden');
   }
 
   function closeMediaModal() {
     els.mediaModal.classList.add('hidden');
+  }
+
+  async function handleSyncGoogleDrive() {
+    try {
+      showToast('Syncing files from Google Drive folder...', 'info');
+      const res = await window.ReleaseStorage.syncGoogleDriveMedia();
+      state.media = res.media;
+      renderMediaLibrary();
+      updateDbStatusIndicator();
+      showToast(`Synced ${res.syncedCount} file(s) from Google Drive!`, 'success');
+    } catch (err) {
+      console.error(err);
+      showToast(err && err.message ? err.message : 'Failed to sync Google Drive.', 'error');
+    }
   }
 
   function renderMediaLibrary() {
@@ -508,6 +572,7 @@
       .map((m) => {
         const ext = (m.name.split('.').pop() || 'FILE').slice(0, 4).toLowerCase();
         const isSelected = state.attachedFile && state.attachedFile.id === m.id;
+        const isGDrive = Boolean(m.storedName && m.storedName.startsWith('gdrive:'));
         const sizeText = m.sizeLabel || window.ReleaseStorage.formatBytes(m.sizeBytes) || 'Unknown size';
         const dateText = m.uploadedAt ? new Date(m.uploadedAt).toLocaleDateString() : '';
         return `
@@ -515,7 +580,10 @@
             <div class="media-item-left">
               <div class="media-ext-badge ${escapeHtml(ext)}">${escapeHtml(ext)}</div>
               <div class="media-meta">
-                <div class="media-name" title="${escapeHtml(m.name)}">${escapeHtml(m.name)}</div>
+                <div class="media-name" title="${escapeHtml(m.name)}">
+                  ${escapeHtml(m.name)}
+                  ${isGDrive ? '<span class="gdrive-pill">Google Drive</span>' : ''}
+                </div>
                 <div class="media-sub">${escapeHtml(sizeText)}${dateText ? ' • ' + escapeHtml(dateText) : ''}${m.isSeed ? ' • Sample' : ''}</div>
               </div>
             </div>
@@ -838,48 +906,88 @@
       }
     });
 
-    // Cloud DB Settings Modal controls
+    // Cloud DB & Google Drive Settings Modal controls
+    els.downloadUrl.addEventListener('input', updateDriveLinkHint);
+    els.syncDriveBtn.addEventListener('click', handleSyncGoogleDrive);
+
     els.dbSettingsBtn.addEventListener('click', openDbModal);
     els.closeDbModalBtn.addEventListener('click', closeDbModal);
     els.cancelDbModalBtn.addEventListener('click', closeDbModal);
+    els.cancelGdModalBtn.addEventListener('click', closeDbModal);
     els.dbModal.addEventListener('click', (e) => {
       if (e.target === els.dbModal) closeDbModal();
     });
+    els.cloudTabs.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cloud-tab]');
+      if (!btn) return;
+      switchCloudTab(btn.dataset.cloudTab);
+    });
+    els.gdriveSettingsForm.addEventListener('submit', handleSaveGDriveSettings);
+    els.gdSyncNowBtn.addEventListener('click', handleSyncGoogleDrive);
+    els.disconnectGdBtn.addEventListener('click', handleDisconnectGDrive);
+    els.copyConfigBtnGd.addEventListener('click', handleCopyConfigSnippet);
+
     els.dbSettingsForm.addEventListener('submit', handleSaveDbSettings);
     els.copyConfigBtn.addEventListener('click', handleCopyConfigSnippet);
     els.disconnectDbBtn.addEventListener('click', handleDisconnectDb);
   }
 
+  function switchCloudTab(tab) {
+    els.cloudTabs.querySelectorAll('.cloud-tab-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.cloudTab === tab);
+    });
+    els.gdriveSettingsForm.classList.toggle('hidden', tab !== 'gdrive');
+    els.dbSettingsForm.classList.toggle('hidden', tab !== 'supabase');
+  }
+
   function updateDbStatusIndicator() {
     const mode = window.ReleaseStorage.getMode();
-    els.dbStatusDot.className = 'db-dot ' + mode;
-    if (mode === 'supabase') {
-      els.dbStatusText.textContent = 'Supabase Cloud';
-    } else if (mode === 'sqlite') {
-      els.dbStatusText.textContent = 'Local SQLite';
-    } else {
-      els.dbStatusText.textContent = 'Browser Storage';
-    }
+    const hasDrive = Boolean(window.GoogleDriveClient && window.GoogleDriveClient.isConfigured());
+    els.dbStatusDot.className = 'db-dot ' + (hasDrive && mode === 'browser' ? 'supabase' : mode);
+    let label = mode === 'supabase' ? 'Supabase' : mode === 'sqlite' ? 'Local SQLite' : 'Browser';
+    if (hasDrive) label += ' + Drive';
+    els.dbStatusText.textContent = label;
   }
 
   function openDbModal() {
     const mode = window.ReleaseStorage.getMode();
-    const cfg = window.ReleaseStorage.getSupabaseConfig();
+    const sbCfg = window.ReleaseStorage.getSupabaseConfig();
+    const gdCfg = window.GoogleDriveClient ? window.GoogleDriveClient.getConfig() : null;
 
-    els.sbUrlInput.value = cfg ? cfg.url : '';
-    els.sbKeyInput.value = cfg ? cfg.anonKey : '';
-    els.sbBucketInput.value = cfg ? cfg.bucket : 'app-releases';
+    // Populate Supabase tab
+    els.sbUrlInput.value = sbCfg ? sbCfg.url : '';
+    els.sbKeyInput.value = sbCfg ? sbCfg.anonKey : '';
+    els.sbBucketInput.value = sbCfg ? sbCfg.bucket : 'app-releases';
 
     els.dbModeBanner.className = 'db-mode-banner ' + mode;
     if (mode === 'supabase') {
-      els.dbModeBanner.textContent = 'Connected to Supabase Cloud Database & Storage. Changes sync globally for all visitors.';
-      els.disconnectDbBtn.classList.toggle('hidden', Boolean(cfg && cfg.fromFile));
+      els.dbModeBanner.textContent = 'Connected to Supabase Cloud Database. Releases & metadata sync globally for all visitors.';
+      els.disconnectDbBtn.classList.toggle('hidden', Boolean(sbCfg && sbCfg.fromFile));
     } else if (mode === 'sqlite') {
-      els.dbModeBanner.textContent = 'Currently using Local SQLite (database/release_app.db). Connect Supabase to share data when hosted online.';
+      els.dbModeBanner.textContent = 'Using Local SQLite (database/release_app.db). Connect Supabase to share data when hosted online.';
       els.disconnectDbBtn.classList.add('hidden');
     } else {
-      els.dbModeBanner.textContent = 'Currently using Browser Storage (this device only). Connect Supabase so your hosted website supports shared Upload, Edit & Delete.';
+      els.dbModeBanner.textContent = 'Using Browser Storage (this device only). Connect Supabase so your hosted site shares data globally.';
       els.disconnectDbBtn.classList.add('hidden');
+    }
+
+    // Populate Google Drive tab
+    els.gdClientIdInput.value = gdCfg ? gdCfg.clientId : '';
+    els.gdFolderInput.value = gdCfg ? gdCfg.folderId : '';
+
+    if (gdCfg) {
+      const signed = window.GoogleDriveClient.isSignedIn();
+      els.gdModeBanner.className = 'db-mode-banner supabase';
+      els.gdModeBanner.textContent = signed
+        ? 'Connected & signed in to Google Drive. Uploads go directly to your Drive folder with public download links.'
+        : 'Google Drive configured! Click "Connect Google Drive" or upload a file to sign in with Google.';
+      els.gdSyncNowBtn.classList.remove('hidden');
+      els.disconnectGdBtn.classList.toggle('hidden', Boolean(gdCfg.fromFile));
+    } else {
+      els.gdModeBanner.className = 'db-mode-banner';
+      els.gdModeBanner.textContent = 'Google Drive not connected yet. Connect it to upload large 67 MB+ APK / IPA / ZIP files (15 GB free).';
+      els.gdSyncNowBtn.classList.add('hidden');
+      els.disconnectGdBtn.classList.add('hidden');
     }
 
     els.dbModal.classList.remove('hidden');
@@ -887,6 +995,49 @@
 
   function closeDbModal() {
     els.dbModal.classList.add('hidden');
+  }
+
+  async function handleSaveGDriveSettings(e) {
+    e.preventDefault();
+    const clientId = els.gdClientIdInput.value.trim();
+    const folderId = els.gdFolderInput.value.trim();
+
+    if (!clientId) {
+      showToast('Please enter your Google OAuth Client ID.', 'error');
+      return;
+    }
+
+    els.saveGdSettingsBtn.disabled = true;
+    els.saveGdSettingsBtn.textContent = 'Connecting...';
+    try {
+      window.GoogleDriveClient.saveConfig({ clientId, folderId });
+      await window.GoogleDriveClient.signInForceConsent();
+      const resolvedId = await window.GoogleDriveClient.ensureFolderId();
+      if (!folderId && resolvedId) {
+        els.gdFolderInput.value = resolvedId;
+        window.GoogleDriveClient.saveConfig({ clientId, folderId: resolvedId });
+      }
+      const syncRes = await window.ReleaseStorage.syncGoogleDriveMedia();
+      state.media = syncRes.media;
+      updateDbStatusIndicator();
+      showToast(`Google Drive connected! Synced ${syncRes.syncedCount} file(s).`, 'success');
+      openDbModal();
+    } catch (err) {
+      console.error(err);
+      showToast(err && err.message ? err.message : 'Google Drive connection failed.', 'error');
+    } finally {
+      els.saveGdSettingsBtn.disabled = false;
+      els.saveGdSettingsBtn.textContent = 'Connect Google Drive';
+    }
+  }
+
+  function handleDisconnectGDrive() {
+    if (window.GoogleDriveClient) {
+      window.GoogleDriveClient.clearConfig();
+    }
+    updateDbStatusIndicator();
+    openDbModal();
+    showToast('Disconnected Google Drive.', 'info');
   }
 
   async function handleSaveDbSettings(e) {
@@ -921,10 +1072,21 @@
   }
 
   async function handleCopyConfigSnippet() {
-    const url = els.sbUrlInput.value.trim() || 'https://YOUR_PROJECT.supabase.co';
-    const anonKey = els.sbKeyInput.value.trim() || 'YOUR_SUPABASE_ANON_KEY';
+    const url = els.sbUrlInput.value.trim();
+    const anonKey = els.sbKeyInput.value.trim();
     const bucket = els.sbBucketInput.value.trim() || 'app-releases';
-    const snippet = `window.APP_CONFIG = {\n  SUPABASE_URL: '${url}',\n  SUPABASE_ANON_KEY: '${anonKey}',\n  SUPABASE_BUCKET: '${bucket}'\n};\n`;
+    const gdClientId = els.gdClientIdInput.value.trim();
+    const gdFolderId = window.GoogleDriveClient
+      ? window.GoogleDriveClient.extractFolderId(els.gdFolderInput.value.trim())
+      : els.gdFolderInput.value.trim();
+    const snippet =
+      `window.APP_CONFIG = {\n` +
+      `  SUPABASE_URL: '${url}',\n` +
+      `  SUPABASE_ANON_KEY: '${anonKey}',\n` +
+      `  SUPABASE_BUCKET: '${bucket}',\n` +
+      `  GOOGLE_CLIENT_ID: '${gdClientId}',\n` +
+      `  GOOGLE_DRIVE_FOLDER_ID: '${gdFolderId}'\n` +
+      `};\n`;
     try {
       await navigator.clipboard.writeText(snippet);
       showToast('Copied js/config.js snippet to clipboard!', 'success');
