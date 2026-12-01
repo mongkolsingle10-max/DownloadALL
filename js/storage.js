@@ -1,6 +1,7 @@
-// Hybrid Storage Layer:
-// Uses SQLite REST API (database/release_app.db) when hosted via start.bat / server.ps1,
-// and seamlessly falls back to IndexedDB + localStorage when opened directly via index.html.
+// 3-Tier Hybrid Storage Layer:
+// 1. Supabase Cloud (PostgreSQL + Storage Bucket) — works on GitHub Pages / Vercel / Netlify / anywhere!
+// 2. Local SQLite Server (database/release_app.db) — works locally via start.bat / server.ps1
+// 3. Browser Offline Fallback (IndexedDB + localStorage) — works opening index.html directly
 
 (function () {
   const DB_NAME = 'ReleaseAppManagementDB';
@@ -8,9 +9,11 @@
   const STORE_FILES = 'files';
   const KEY_RELEASES = 'ram_releases_v1';
   const KEY_MEDIA = 'ram_media_v1';
+  const KEY_SB_CFG = 'ram_supabase_config_v1';
 
-  let mode = 'browser'; // 'sqlite' | 'browser'
+  let mode = 'browser'; // 'supabase' | 'sqlite' | 'browser'
   let dbInfo = null;
+  let activeSb = null; // { url, anonKey, bucket, fromFile }
   let dbPromise = null;
 
   function formatBytes(bytes) {
@@ -19,6 +22,159 @@
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
     if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, '') + ' MB';
     return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+  }
+
+  function normalizeSbConfig(raw) {
+    if (!raw || !raw.url || !raw.anonKey) return null;
+    return {
+      url: String(raw.url).trim().replace(/\/+$/, ''),
+      anonKey: String(raw.anonKey).trim(),
+      bucket: String(raw.bucket || 'app-releases').trim() || 'app-releases',
+      fromFile: Boolean(raw.fromFile)
+    };
+  }
+
+  function getConfiguredSupabase() {
+    // 1. Browser override saved via Settings modal
+    try {
+      const saved = JSON.parse(localStorage.getItem(KEY_SB_CFG) || 'null');
+      const normSaved = normalizeSbConfig(saved);
+      if (normSaved) return normSaved;
+    } catch (_) {}
+
+    // 2. Hardcoded deployment config in js/config.js
+    const cfg = window.APP_CONFIG || {};
+    if (cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY) {
+      return normalizeSbConfig({
+        url: cfg.SUPABASE_URL,
+        anonKey: cfg.SUPABASE_ANON_KEY,
+        bucket: cfg.SUPABASE_BUCKET || 'app-releases',
+        fromFile: true
+      });
+    }
+    return null;
+  }
+
+  function sbHeaders(sb, extra) {
+    return Object.assign(
+      {
+        apikey: sb.anonKey,
+        Authorization: 'Bearer ' + sb.anonKey
+      },
+      extra || {}
+    );
+  }
+
+  function mapReleaseFromDb(row) {
+    return {
+      id: row.id || '',
+      appName: row.app_name || '',
+      platform: row.platform || 'ANDROID',
+      versionName: row.version_name || '',
+      versionCode: row.version_code || '',
+      releaseDate: row.release_date || '',
+      minOsVersion: row.min_os_version || '',
+      downloadUrl: row.download_url || '',
+      fileSize: row.file_size || '',
+      fileId: row.media_file_id || '',
+      fileName: row.file_name || '',
+      notesEn: row.notes_en || '',
+      notesKm: row.notes_km || '',
+      notesVi: row.notes_vi || '',
+      notesZh: row.notes_zh || '',
+      notesLo: row.notes_lo || '',
+      forceUpdate: Boolean(row.force_update),
+      createdAt: row.created_at || '',
+      updatedAt: row.updated_at || ''
+    };
+  }
+
+  function mapReleaseToDb(payload, id) {
+    return {
+      id: id,
+      app_name: payload.appName || '',
+      platform: (payload.platform || 'ANDROID').toUpperCase(),
+      version_name: payload.versionName || '',
+      version_code: payload.versionCode || '',
+      release_date: payload.releaseDate || '',
+      min_os_version: payload.minOsVersion || '',
+      download_url: payload.downloadUrl || '',
+      file_size: payload.fileSize || '',
+      media_file_id: payload.fileId ? payload.fileId : null,
+      file_name: payload.fileName || '',
+      notes_en: payload.notesEn || '',
+      notes_km: payload.notesKm || '',
+      notes_vi: payload.notesVi || '',
+      notes_zh: payload.notesZh || '',
+      notes_lo: payload.notesLo || '',
+      force_update: Boolean(payload.forceUpdate)
+    };
+  }
+
+  function mapMediaFromDb(row) {
+    return {
+      id: row.id || '',
+      name: row.name || '',
+      storedName: row.stored_name || '',
+      url: row.url || '',
+      mimeType: row.mime_type || 'application/octet-stream',
+      sizeBytes: Number(row.size_bytes || 0),
+      sizeLabel: row.size_label || '',
+      isSeed: Boolean(row.is_seed),
+      uploadedAt: row.uploaded_at || ''
+    };
+  }
+
+  async function sbRequest(sb, path, options) {
+    const res = await fetch(sb.url + path, options);
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const errJson = await res.json();
+        detail = errJson.message || errJson.error || errJson.hint || JSON.stringify(errJson);
+      } catch (_) {
+        detail = await res.text().catch(() => '');
+      }
+      throw new Error(`Supabase (${res.status}): ${detail || res.statusText}`);
+    }
+    const text = await res.text();
+    if (!text) return null;
+    try {
+      return JSON.parse(text);
+    } catch (_) {
+      return text;
+    }
+  }
+
+  async function testSupabaseConnection(rawCfg) {
+    const sb = normalizeSbConfig(rawCfg);
+    if (!sb) throw new Error('Please enter both Supabase Project URL and Anon Public Key.');
+    await sbRequest(sb, '/rest/v1/releases?select=id&limit=1', {
+      method: 'GET',
+      headers: sbHeaders(sb)
+    });
+    return true;
+  }
+
+  async function saveSupabaseConfig(rawCfg) {
+    const sb = normalizeSbConfig(rawCfg);
+    await testSupabaseConnection(sb);
+    localStorage.setItem(
+      KEY_SB_CFG,
+      JSON.stringify({ url: sb.url, anonKey: sb.anonKey, bucket: sb.bucket, fromFile: false })
+    );
+    activeSb = sb;
+    mode = 'supabase';
+    dbInfo = { mode: 'supabase', url: sb.url, bucket: sb.bucket };
+    return mode;
+  }
+
+  async function clearSupabaseConfig() {
+    localStorage.removeItem(KEY_SB_CFG);
+    activeSb = null;
+    dbInfo = null;
+    mode = 'browser';
+    return await init();
   }
 
   function openIDB() {
@@ -68,6 +224,21 @@
   }
 
   async function init() {
+    // Priority 1: Supabase Cloud Database
+    const sb = getConfiguredSupabase();
+    if (sb) {
+      try {
+        await testSupabaseConnection(sb);
+        activeSb = sb;
+        mode = 'supabase';
+        dbInfo = { mode: 'supabase', url: sb.url, bucket: sb.bucket };
+        return mode;
+      } catch (err) {
+        console.warn('Supabase connection check failed, falling back:', err.message);
+      }
+    }
+
+    // Priority 2: Local SQLite Server (server.ps1)
     if (location.protocol === 'http:' || location.protocol === 'https:') {
       try {
         const res = await fetch('/api/health', { cache: 'no-store' });
@@ -76,16 +247,27 @@
           if (data && data.mode === 'sqlite') {
             mode = 'sqlite';
             dbInfo = data;
+            return mode;
           }
         }
-      } catch (_) {
-        mode = 'browser';
-      }
+      } catch (_) {}
     }
+
+    // Priority 3: Browser IndexedDB + localStorage
+    mode = 'browser';
+    dbInfo = { mode: 'browser' };
     return mode;
   }
 
   async function getReleases() {
+    if (mode === 'supabase' && activeSb) {
+      const rows = await sbRequest(activeSb, '/rest/v1/releases?select=*&order=created_at.desc', {
+        method: 'GET',
+        headers: sbHeaders(activeSb)
+      });
+      return Array.isArray(rows) ? rows.map(mapReleaseFromDb) : [];
+    }
+
     if (mode === 'sqlite') {
       const res = await fetch('/api/releases', { cache: 'no-store' });
       if (!res.ok) throw new Error('Failed to load releases from SQLite');
@@ -107,6 +289,20 @@
   }
 
   async function createRelease(payload) {
+    if (mode === 'supabase' && activeSb) {
+      const id = 'rel-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+      const body = mapReleaseToDb(payload, id);
+      const rows = await sbRequest(activeSb, '/rest/v1/releases', {
+        method: 'POST',
+        headers: sbHeaders(activeSb, {
+          'Content-Type': 'application/json',
+          Prefer: 'return=representation'
+        }),
+        body: JSON.stringify(body)
+      });
+      return Array.isArray(rows) && rows[0] ? mapReleaseFromDb(rows[0]) : mapReleaseFromDb(body);
+    }
+
     if (mode === 'sqlite') {
       const res = await fetch('/api/releases', {
         method: 'POST',
@@ -128,6 +324,20 @@
   }
 
   async function updateRelease(id, payload) {
+    if (mode === 'supabase' && activeSb) {
+      const body = mapReleaseToDb(payload, id);
+      delete body.id;
+      const rows = await sbRequest(activeSb, '/rest/v1/releases?id=eq.' + encodeURIComponent(id), {
+        method: 'PATCH',
+        headers: sbHeaders(activeSb, {
+          'Content-Type': 'application/json',
+          Prefer: 'return=representation'
+        }),
+        body: JSON.stringify(body)
+      });
+      return Array.isArray(rows) && rows[0] ? mapReleaseFromDb(rows[0]) : Object.assign({ id }, payload);
+    }
+
     if (mode === 'sqlite') {
       const res = await fetch('/api/releases/' + encodeURIComponent(id), {
         method: 'PUT',
@@ -149,6 +359,14 @@
   }
 
   async function deleteRelease(id) {
+    if (mode === 'supabase' && activeSb) {
+      await sbRequest(activeSb, '/rest/v1/releases?id=eq.' + encodeURIComponent(id), {
+        method: 'DELETE',
+        headers: sbHeaders(activeSb)
+      });
+      return true;
+    }
+
     if (mode === 'sqlite') {
       const res = await fetch('/api/releases/' + encodeURIComponent(id), {
         method: 'DELETE'
@@ -164,6 +382,14 @@
   }
 
   async function getMedia() {
+    if (mode === 'supabase' && activeSb) {
+      const rows = await sbRequest(activeSb, '/rest/v1/media_files?select=*&order=uploaded_at.desc', {
+        method: 'GET',
+        headers: sbHeaders(activeSb)
+      });
+      return Array.isArray(rows) ? rows.map(mapMediaFromDb) : [];
+    }
+
     if (mode === 'sqlite') {
       const res = await fetch('/api/media', { cache: 'no-store' });
       if (!res.ok) throw new Error('Failed to load media from SQLite');
@@ -186,6 +412,59 @@
 
   async function uploadFile(file) {
     const sizeLabel = formatBytes(file.size);
+
+    if (mode === 'supabase' && activeSb) {
+      const id = 'media-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7);
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
+      const storedName = `${id}_${safeName}`;
+      const encodedObjectPath = encodeURIComponent(storedName);
+      const bucket = encodeURIComponent(activeSb.bucket);
+
+      // 1. Upload file binary to Supabase Storage Bucket
+      const uploadRes = await fetch(`${activeSb.url}/storage/v1/object/${bucket}/${encodedObjectPath}`, {
+        method: 'POST',
+        headers: sbHeaders(activeSb, {
+          'Content-Type': file.type || 'application/octet-stream',
+          'x-upsert': 'true'
+        }),
+        body: file
+      });
+
+      if (!uploadRes.ok) {
+        let msg = uploadRes.statusText;
+        try {
+          const errObj = await uploadRes.json();
+          msg = errObj.message || errObj.error || msg;
+        } catch (_) {}
+        throw new Error(`Storage upload failed: ${msg}`);
+      }
+
+      const publicUrl = `${activeSb.url}/storage/v1/object/public/${bucket}/${encodedObjectPath}`;
+
+      // 2. Insert metadata into Supabase media_files table
+      const mediaRow = {
+        id,
+        name: file.name,
+        stored_name: storedName,
+        url: publicUrl,
+        mime_type: file.type || 'application/octet-stream',
+        size_bytes: file.size,
+        size_label: sizeLabel,
+        is_seed: false
+      };
+
+      const rows = await sbRequest(activeSb, '/rest/v1/media_files', {
+        method: 'POST',
+        headers: sbHeaders(activeSb, {
+          'Content-Type': 'application/json',
+          Prefer: 'return=representation'
+        }),
+        body: JSON.stringify(mediaRow)
+      });
+
+      return Array.isArray(rows) && rows[0] ? mapMediaFromDb(rows[0]) : mapMediaFromDb(mediaRow);
+    }
+
     if (mode === 'sqlite') {
       const res = await fetch('/api/upload', {
         method: 'POST',
@@ -218,6 +497,28 @@
   }
 
   async function deleteMedia(mediaItem) {
+    if (mode === 'supabase' && activeSb) {
+      // Delete metadata row (FK ON DELETE SET NULL unlinks releases automatically)
+      await sbRequest(activeSb, '/rest/v1/media_files?id=eq.' + encodeURIComponent(mediaItem.id), {
+        method: 'DELETE',
+        headers: sbHeaders(activeSb)
+      });
+
+      // Delete binary from Supabase Storage if not seed
+      if (mediaItem.storedName) {
+        const bucket = encodeURIComponent(activeSb.bucket);
+        try {
+          await fetch(`${activeSb.url}/storage/v1/object/${bucket}`, {
+            method: 'DELETE',
+            headers: sbHeaders(activeSb, { 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ prefixes: [mediaItem.storedName] })
+          });
+        } catch (_) {}
+      }
+
+      return await getMedia();
+    }
+
     if (mode === 'sqlite') {
       const res = await fetch('/api/media/' + encodeURIComponent(mediaItem.id), {
         method: 'DELETE'
@@ -241,6 +542,18 @@
     if (release.fileId) {
       const media = mediaList.find((m) => m.id === release.fileId);
       if (media) {
+        if (mode === 'supabase' && media.url) {
+          const dlUrl = media.url + (media.url.includes('?') ? '&' : '?') + 'download=' + encodeURIComponent(media.name);
+          const a = document.createElement('a');
+          a.href = dlUrl;
+          a.download = media.name;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          return { ok: true, message: 'Downloading ' + media.name };
+        }
         if (mode === 'sqlite' && media.url) {
           const a = document.createElement('a');
           a.href = media.url;
@@ -284,6 +597,10 @@
     init,
     getMode: () => mode,
     getDbInfo: () => dbInfo,
+    getSupabaseConfig: () => getConfiguredSupabase(),
+    testSupabaseConnection,
+    saveSupabaseConfig,
+    clearSupabaseConfig,
     formatBytes,
     getReleases,
     createRelease,

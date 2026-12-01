@@ -76,6 +76,21 @@
     cancelDeleteBtn: document.getElementById('cancelDeleteBtn'),
     confirmDeleteBtn: document.getElementById('confirmDeleteBtn'),
 
+    dbSettingsBtn: document.getElementById('dbSettingsBtn'),
+    dbStatusDot: document.getElementById('dbStatusDot'),
+    dbStatusText: document.getElementById('dbStatusText'),
+    dbModal: document.getElementById('dbModal'),
+    closeDbModalBtn: document.getElementById('closeDbModalBtn'),
+    cancelDbModalBtn: document.getElementById('cancelDbModalBtn'),
+    dbSettingsForm: document.getElementById('dbSettingsForm'),
+    dbModeBanner: document.getElementById('dbModeBanner'),
+    sbUrlInput: document.getElementById('sbUrlInput'),
+    sbKeyInput: document.getElementById('sbKeyInput'),
+    sbBucketInput: document.getElementById('sbBucketInput'),
+    copyConfigBtn: document.getElementById('copyConfigBtn'),
+    disconnectDbBtn: document.getElementById('disconnectDbBtn'),
+    saveDbSettingsBtn: document.getElementById('saveDbSettingsBtn'),
+
     toastContainer: document.getElementById('toastContainer')
   };
 
@@ -449,7 +464,7 @@
       }
     } catch (err) {
       console.error(err);
-      showToast('Failed to upload file.', 'error');
+      showToast(err && err.message ? err.message : 'Failed to upload file.', 'error');
     }
   }
 
@@ -819,12 +834,119 @@
         closeMediaModal();
         closeDetailModal();
         closeDeleteModal();
+        closeDbModal();
       }
     });
+
+    // Cloud DB Settings Modal controls
+    els.dbSettingsBtn.addEventListener('click', openDbModal);
+    els.closeDbModalBtn.addEventListener('click', closeDbModal);
+    els.cancelDbModalBtn.addEventListener('click', closeDbModal);
+    els.dbModal.addEventListener('click', (e) => {
+      if (e.target === els.dbModal) closeDbModal();
+    });
+    els.dbSettingsForm.addEventListener('submit', handleSaveDbSettings);
+    els.copyConfigBtn.addEventListener('click', handleCopyConfigSnippet);
+    els.disconnectDbBtn.addEventListener('click', handleDisconnectDb);
+  }
+
+  function updateDbStatusIndicator() {
+    const mode = window.ReleaseStorage.getMode();
+    els.dbStatusDot.className = 'db-dot ' + mode;
+    if (mode === 'supabase') {
+      els.dbStatusText.textContent = 'Supabase Cloud';
+    } else if (mode === 'sqlite') {
+      els.dbStatusText.textContent = 'Local SQLite';
+    } else {
+      els.dbStatusText.textContent = 'Browser Storage';
+    }
+  }
+
+  function openDbModal() {
+    const mode = window.ReleaseStorage.getMode();
+    const cfg = window.ReleaseStorage.getSupabaseConfig();
+
+    els.sbUrlInput.value = cfg ? cfg.url : '';
+    els.sbKeyInput.value = cfg ? cfg.anonKey : '';
+    els.sbBucketInput.value = cfg ? cfg.bucket : 'app-releases';
+
+    els.dbModeBanner.className = 'db-mode-banner ' + mode;
+    if (mode === 'supabase') {
+      els.dbModeBanner.textContent = 'Connected to Supabase Cloud Database & Storage. Changes sync globally for all visitors.';
+      els.disconnectDbBtn.classList.toggle('hidden', Boolean(cfg && cfg.fromFile));
+    } else if (mode === 'sqlite') {
+      els.dbModeBanner.textContent = 'Currently using Local SQLite (database/release_app.db). Connect Supabase to share data when hosted online.';
+      els.disconnectDbBtn.classList.add('hidden');
+    } else {
+      els.dbModeBanner.textContent = 'Currently using Browser Storage (this device only). Connect Supabase so your hosted website supports shared Upload, Edit & Delete.';
+      els.disconnectDbBtn.classList.add('hidden');
+    }
+
+    els.dbModal.classList.remove('hidden');
+  }
+
+  function closeDbModal() {
+    els.dbModal.classList.add('hidden');
+  }
+
+  async function handleSaveDbSettings(e) {
+    e.preventDefault();
+    const url = els.sbUrlInput.value.trim();
+    const anonKey = els.sbKeyInput.value.trim();
+    const bucket = els.sbBucketInput.value.trim() || 'app-releases';
+
+    if (!url || !anonKey) {
+      showToast('Please enter both Supabase Project URL and Anon Public Key.', 'error');
+      return;
+    }
+
+    els.saveDbSettingsBtn.disabled = true;
+    els.saveDbSettingsBtn.textContent = 'Connecting...';
+    try {
+      await window.ReleaseStorage.saveSupabaseConfig({ url, anonKey, bucket });
+      state.releases = await window.ReleaseStorage.getReleases();
+      state.media = await window.ReleaseStorage.getMedia();
+      state.page = 1;
+      updateDbStatusIndicator();
+      renderTable();
+      closeDbModal();
+      showToast('Connected to Supabase Cloud Database!', 'success');
+    } catch (err) {
+      console.error(err);
+      showToast(err && err.message ? err.message : 'Could not connect to Supabase.', 'error');
+    } finally {
+      els.saveDbSettingsBtn.disabled = false;
+      els.saveDbSettingsBtn.textContent = 'Test & Connect';
+    }
+  }
+
+  async function handleCopyConfigSnippet() {
+    const url = els.sbUrlInput.value.trim() || 'https://YOUR_PROJECT.supabase.co';
+    const anonKey = els.sbKeyInput.value.trim() || 'YOUR_SUPABASE_ANON_KEY';
+    const bucket = els.sbBucketInput.value.trim() || 'app-releases';
+    const snippet = `window.APP_CONFIG = {\n  SUPABASE_URL: '${url}',\n  SUPABASE_ANON_KEY: '${anonKey}',\n  SUPABASE_BUCKET: '${bucket}'\n};\n`;
+    try {
+      await navigator.clipboard.writeText(snippet);
+      showToast('Copied js/config.js snippet to clipboard!', 'success');
+    } catch (_) {
+      showToast('Copy failed — please paste keys directly into js/config.js.', 'info');
+    }
+  }
+
+  async function handleDisconnectDb() {
+    await window.ReleaseStorage.clearSupabaseConfig();
+    state.releases = await window.ReleaseStorage.getReleases();
+    state.media = await window.ReleaseStorage.getMedia();
+    state.page = 1;
+    updateDbStatusIndicator();
+    renderTable();
+    closeDbModal();
+    showToast('Disconnected Supabase. Switched to local storage.', 'info');
   }
 
   async function bootstrap() {
     await window.ReleaseStorage.init();
+    updateDbStatusIndicator();
     state.releases = await window.ReleaseStorage.getReleases();
     state.media = await window.ReleaseStorage.getMedia();
     bindEvents();
