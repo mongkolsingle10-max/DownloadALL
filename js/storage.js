@@ -517,10 +517,48 @@
     return { syncedCount: driveFiles.length, media: await getMedia() };
   }
 
+  async function syncGitHubReleasesMedia() {
+    if (!window.GitHubReleasesClient || !window.GitHubReleasesClient.hasRepo()) {
+      throw new Error('GitHub repository is not configured yet.');
+    }
+    const assets = await window.GitHubReleasesClient.listAllReleaseAssets();
+    for (const a of assets) {
+      await registerExternalMedia({
+        id: 'ghrel-' + a.assetId,
+        name: a.name,
+        storedName: 'ghrel:' + a.assetId,
+        url: a.url,
+        mimeType: a.mimeType,
+        sizeBytes: a.sizeBytes,
+        sizeLabel: formatBytes(a.sizeBytes),
+        isSeed: false,
+        uploadedAt: a.uploadedAt
+      });
+    }
+    return { syncedCount: assets.length, media: await getMedia() };
+  }
+
   async function uploadFile(file, onProgress) {
     const sizeLabel = formatBytes(file.size);
 
-    // Route file upload to Google Drive whenever Google Drive is configured (handles 67 MB+ / GB+ files!)
+    // Priority 1: GitHub Releases (Free unlimited storage, up to 2 GB per file!)
+    if (window.GitHubReleasesClient && window.GitHubReleasesClient.isUploadReady()) {
+      const uploaded = await window.GitHubReleasesClient.uploadAsset(file, onProgress);
+      const mediaItem = {
+        id: 'ghrel-' + uploaded.assetId,
+        name: uploaded.name,
+        storedName: 'ghrel:' + uploaded.assetId,
+        url: uploaded.url,
+        mimeType: uploaded.mimeType,
+        sizeBytes: uploaded.sizeBytes,
+        sizeLabel: formatBytes(uploaded.sizeBytes) || sizeLabel,
+        isSeed: false,
+        uploadedAt: uploaded.uploadedAt
+      };
+      return await registerExternalMedia(mediaItem);
+    }
+
+    // Priority 2: Google Drive (15 GB free)
     if (window.GoogleDriveClient && window.GoogleDriveClient.isConfigured()) {
       const uploaded = await window.GoogleDriveClient.uploadFile(file, onProgress);
       const mediaItem = {
@@ -621,6 +659,21 @@
   }
 
   async function deleteMedia(mediaItem) {
+    // If stored in GitHub Releases, remove the release asset when token is configured
+    if (
+      mediaItem.storedName &&
+      mediaItem.storedName.startsWith('ghrel:') &&
+      window.GitHubReleasesClient &&
+      window.GitHubReleasesClient.isUploadReady()
+    ) {
+      const assetId = mediaItem.storedName.slice(6);
+      try {
+        await window.GitHubReleasesClient.deleteAsset(assetId);
+      } catch (err) {
+        console.warn('Could not delete asset from GitHub Releases:', err.message);
+      }
+    }
+
     // If stored in Google Drive, remove from Google Drive too when signed in/configured
     if (
       mediaItem.storedName &&
@@ -644,7 +697,11 @@
       });
 
       // Delete binary from Supabase Storage if stored in Supabase bucket
-      if (mediaItem.storedName && !mediaItem.storedName.startsWith('gdrive:')) {
+      if (
+        mediaItem.storedName &&
+        !mediaItem.storedName.startsWith('gdrive:') &&
+        !mediaItem.storedName.startsWith('ghrel:')
+      ) {
         const bucket = encodeURIComponent(activeSb.bucket);
         try {
           await fetch(`${activeSb.url}/storage/v1/object/${bucket}`, {
@@ -682,6 +739,18 @@
     if (release.fileId) {
       const media = mediaList.find((m) => m.id === release.fileId);
       if (media) {
+        // GitHub Releases hosted asset (fast public CDN download!)
+        if (media.storedName && media.storedName.startsWith('ghrel:') && media.url) {
+          const a = document.createElement('a');
+          a.href = media.url;
+          a.download = media.name;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          return { ok: true, message: 'Downloading ' + media.name + ' from GitHub Releases...' };
+        }
         // Google Drive hosted file (works in any DB mode!)
         if (media.storedName && media.storedName.startsWith('gdrive:') && media.url) {
           const directUrl = window.GoogleDriveClient
@@ -761,6 +830,7 @@
     deleteRelease,
     getMedia,
     uploadFile,
+    syncGitHubReleasesMedia,
     syncGoogleDriveMedia,
     deleteMedia,
     downloadRelease

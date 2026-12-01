@@ -4,6 +4,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $DbDir = Join-Path $RootDir "database"
@@ -136,7 +137,7 @@ try {
         try {
             $response.Headers.Add("Access-Control-Allow-Origin", "*")
             $response.Headers.Add("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-            $response.Headers.Add("Access-Control-Allow-Headers", "Content-Type, X-File-Name, X-File-Size, X-File-Type")
+            $response.Headers.Add("Access-Control-Allow-Headers", "Content-Type, X-File-Name, X-File-Size, X-File-Type, X-GitHub-Token, X-Upload-Url")
 
             if ($method -eq "OPTIONS") {
                 $response.StatusCode = 204
@@ -147,12 +148,75 @@ try {
             # Health endpoint
             if ($rawPath -eq "/api/health" -and $method -eq "GET") {
                 $health = [ordered]@{
-                    status        = "ok"
-                    mode          = "sqlite"
-                    database      = "database/release_app.db"
-                    sqliteVersion = [SqliteNative]::GetVersion()
+                    status            = "ok"
+                    mode              = "sqlite"
+                    database          = "database/release_app.db"
+                    sqliteVersion     = [SqliteNative]::GetVersion()
+                    githubUploadProxy = $true
                 } | ConvertTo-Json -Compress
                 Write-JsonResponse $response $health
+                continue
+            }
+
+            # Streaming proxy for GitHub Releases asset upload (up to 2 GB, solves uploads.github.com CORS)
+            if ($rawPath -eq "/api/github/upload" -and $method -eq "POST") {
+                $uploadUrl = $request.Headers["X-Upload-Url"]
+                if ([string]::IsNullOrWhiteSpace($uploadUrl)) {
+                    $uploadUrl = $request.QueryString["upload_url"]
+                }
+                $ghToken = $request.Headers["X-GitHub-Token"]
+
+                if ([string]::IsNullOrWhiteSpace($uploadUrl) -or ($uploadUrl -notmatch '^https://uploads\.github\.com/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/releases/\d+/assets\?name=.+$')) {
+                    Write-JsonResponse $response '{"error":"Invalid GitHub Releases upload URL"}' 400
+                    continue
+                }
+                if ([string]::IsNullOrWhiteSpace($ghToken)) {
+                    Write-JsonResponse $response '{"error":"Missing X-GitHub-Token header"}' 401
+                    continue
+                }
+
+                $webReq = [System.Net.HttpWebRequest]::Create($uploadUrl)
+                $webReq.Method = "POST"
+                $webReq.ContentType = if ([string]::IsNullOrWhiteSpace($request.ContentType)) { "application/octet-stream" } else { $request.ContentType }
+                $webReq.UserAgent = "ReleaseAppManagement"
+                $webReq.Accept = "application/vnd.github+json"
+                $webReq.Headers.Add("Authorization", "Bearer $ghToken")
+                $webReq.Headers.Add("X-GitHub-Api-Version", "2022-11-28")
+                $webReq.Timeout = 600000
+                $webReq.ReadWriteTimeout = 600000
+                if ($request.ContentLength64 -ge 0) {
+                    $webReq.AllowWriteStreamBuffering = $false
+                    $webReq.ContentLength = $request.ContentLength64
+                }
+
+                $reqStream = $webReq.GetRequestStream()
+                try {
+                    $request.InputStream.CopyTo($reqStream)
+                } finally {
+                    $reqStream.Close()
+                }
+
+                try {
+                    $webRes = $webReq.GetResponse()
+                    $sr = New-Object System.IO.StreamReader($webRes.GetResponseStream(), $Utf8NoBom)
+                    $resText = $sr.ReadToEnd()
+                    $sr.Close()
+                    $statusCode = [int]$webRes.StatusCode
+                    $webRes.Close()
+                    Write-JsonResponse $response $resText $statusCode
+                } catch [System.Net.WebException] {
+                    $errRes = $_.Exception.Response
+                    if ($null -ne $errRes) {
+                        $sr = New-Object System.IO.StreamReader($errRes.GetResponseStream(), $Utf8NoBom)
+                        $errText = $sr.ReadToEnd()
+                        $sr.Close()
+                        $errCode = [int]$errRes.StatusCode
+                        $errRes.Close()
+                        Write-JsonResponse $response $errText $errCode
+                    } else {
+                        Write-JsonResponse $response ('{"error":' + ($_.Exception.Message | ConvertTo-Json) + '}') 502
+                    }
+                }
                 continue
             }
 

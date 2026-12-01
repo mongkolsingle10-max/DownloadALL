@@ -58,6 +58,7 @@
     mediaModal: document.getElementById('mediaModal'),
     closeMediaModalBtn: document.getElementById('closeMediaModalBtn'),
     mediaSearchInput: document.getElementById('mediaSearchInput'),
+    syncGithubBtn: document.getElementById('syncGithubBtn'),
     syncDriveBtn: document.getElementById('syncDriveBtn'),
     modalUploadBtn: document.getElementById('modalUploadBtn'),
     mediaListContainer: document.getElementById('mediaListContainer'),
@@ -90,6 +91,16 @@
     closeDbModalBtn: document.getElementById('closeDbModalBtn'),
     cancelDbModalBtn: document.getElementById('cancelDbModalBtn'),
     cloudTabs: document.getElementById('cloudTabs'),
+    githubSettingsForm: document.getElementById('githubSettingsForm'),
+    ghModeBanner: document.getElementById('ghModeBanner'),
+    ghRepoInput: document.getElementById('ghRepoInput'),
+    ghTagInput: document.getElementById('ghTagInput'),
+    ghTokenInput: document.getElementById('ghTokenInput'),
+    ghProxyInput: document.getElementById('ghProxyInput'),
+    ghSyncNowBtn: document.getElementById('ghSyncNowBtn'),
+    disconnectGhBtn: document.getElementById('disconnectGhBtn'),
+    cancelGhModalBtn: document.getElementById('cancelGhModalBtn'),
+    saveGhSettingsBtn: document.getElementById('saveGhSettingsBtn'),
     gdriveSettingsForm: document.getElementById('gdriveSettingsForm'),
     gdModeBanner: document.getElementById('gdModeBanner'),
     gdClientIdInput: document.getElementById('gdClientIdInput'),
@@ -480,11 +491,13 @@
      =========================== */
   async function handleFileSelected(file) {
     if (!file) return;
-    const isDrive = Boolean(window.GoogleDriveClient && window.GoogleDriveClient.isConfigured());
+    const isGitHub = Boolean(window.GitHubReleasesClient && window.GitHubReleasesClient.isUploadReady());
+    const isDrive = !isGitHub && Boolean(window.GoogleDriveClient && window.GoogleDriveClient.isConfigured());
+    const targetName = isGitHub ? 'GitHub Releases' : isDrive ? 'Google Drive' : '';
     try {
       els.uploadProgressWrap.classList.remove('hidden');
-      els.uploadProgressLabel.textContent = isDrive
-        ? `Uploading "${file.name}" to Google Drive...`
+      els.uploadProgressLabel.textContent = targetName
+        ? `Uploading "${file.name}" to ${targetName}...`
         : `Uploading "${file.name}"...`;
       els.uploadProgressPct.textContent = '0%';
       els.uploadProgressFill.style.width = '5%';
@@ -501,8 +514,8 @@
       state.media = await window.ReleaseStorage.getMedia();
       attachMediaItem(mediaItem);
       showToast(
-        isDrive
-          ? `Uploaded "${mediaItem.name}" (${mediaItem.sizeLabel}) to Google Drive!`
+        targetName
+          ? `Uploaded "${mediaItem.name}" (${mediaItem.sizeLabel}) to ${targetName}!`
           : `Uploaded "${mediaItem.name}" (${mediaItem.sizeLabel})`,
         'success'
       );
@@ -530,7 +543,9 @@
 
   function openMediaModal() {
     els.mediaSearchInput.value = '';
+    const hasGh = Boolean(window.GitHubReleasesClient && window.GitHubReleasesClient.hasRepo());
     const isDrive = Boolean(window.GoogleDriveClient && window.GoogleDriveClient.isConfigured());
+    els.syncGithubBtn.classList.toggle('hidden', !hasGh);
     els.syncDriveBtn.classList.toggle('hidden', !isDrive);
     renderMediaLibrary();
     els.mediaModal.classList.remove('hidden');
@@ -538,6 +553,20 @@
 
   function closeMediaModal() {
     els.mediaModal.classList.add('hidden');
+  }
+
+  async function handleSyncGitHubReleases() {
+    try {
+      showToast('Syncing assets from GitHub Releases...', 'info');
+      const res = await window.ReleaseStorage.syncGitHubReleasesMedia();
+      state.media = res.media;
+      renderMediaLibrary();
+      updateDbStatusIndicator();
+      showToast(`Synced ${res.syncedCount} asset(s) from GitHub Releases!`, 'success');
+    } catch (err) {
+      console.error(err);
+      showToast(err && err.message ? err.message : 'Failed to sync GitHub Releases.', 'error');
+    }
   }
 
   async function handleSyncGoogleDrive() {
@@ -572,6 +601,7 @@
       .map((m) => {
         const ext = (m.name.split('.').pop() || 'FILE').slice(0, 4).toLowerCase();
         const isSelected = state.attachedFile && state.attachedFile.id === m.id;
+        const isGhRel = Boolean(m.storedName && m.storedName.startsWith('ghrel:'));
         const isGDrive = Boolean(m.storedName && m.storedName.startsWith('gdrive:'));
         const sizeText = m.sizeLabel || window.ReleaseStorage.formatBytes(m.sizeBytes) || 'Unknown size';
         const dateText = m.uploadedAt ? new Date(m.uploadedAt).toLocaleDateString() : '';
@@ -582,6 +612,7 @@
               <div class="media-meta">
                 <div class="media-name" title="${escapeHtml(m.name)}">
                   ${escapeHtml(m.name)}
+                  ${isGhRel ? '<span class="ghrel-pill">GitHub Release</span>' : ''}
                   ${isGDrive ? '<span class="gdrive-pill">Google Drive</span>' : ''}
                 </div>
                 <div class="media-sub">${escapeHtml(sizeText)}${dateText ? ' • ' + escapeHtml(dateText) : ''}${m.isSeed ? ' • Sample' : ''}</div>
@@ -911,14 +942,16 @@
       }
     });
 
-    // Cloud DB & Google Drive Settings Modal controls
+    // Cloud DB, GitHub Releases & Google Drive Settings Modal controls
     els.downloadUrl.addEventListener('input', updateDriveLinkHint);
+    els.syncGithubBtn.addEventListener('click', handleSyncGitHubReleases);
     els.syncDriveBtn.addEventListener('click', handleSyncGoogleDrive);
 
     els.dbSettingsBtn.addEventListener('click', openDbModal);
     els.closeDbModalBtn.addEventListener('click', closeDbModal);
     els.cancelDbModalBtn.addEventListener('click', closeDbModal);
     els.cancelGdModalBtn.addEventListener('click', closeDbModal);
+    els.cancelGhModalBtn.addEventListener('click', closeDbModal);
     els.dbModal.addEventListener('click', (e) => {
       if (e.target === els.dbModal) closeDbModal();
     });
@@ -927,6 +960,10 @@
       if (!btn) return;
       switchCloudTab(btn.dataset.cloudTab);
     });
+    els.githubSettingsForm.addEventListener('submit', handleSaveGitHubSettings);
+    els.ghSyncNowBtn.addEventListener('click', handleSyncGitHubReleases);
+    els.disconnectGhBtn.addEventListener('click', handleDisconnectGitHub);
+
     els.gdriveSettingsForm.addEventListener('submit', handleSaveGDriveSettings);
     els.gdSyncNowBtn.addEventListener('click', handleSyncGoogleDrive);
     els.disconnectGdBtn.addEventListener('click', handleDisconnectGDrive);
@@ -941,23 +978,43 @@
     els.cloudTabs.querySelectorAll('.cloud-tab-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.cloudTab === tab);
     });
+    els.githubSettingsForm.classList.toggle('hidden', tab !== 'github');
     els.gdriveSettingsForm.classList.toggle('hidden', tab !== 'gdrive');
     els.dbSettingsForm.classList.toggle('hidden', tab !== 'supabase');
   }
 
   function updateDbStatusIndicator() {
     const mode = window.ReleaseStorage.getMode();
-    const hasDrive = Boolean(window.GoogleDriveClient && window.GoogleDriveClient.isConfigured());
-    els.dbStatusDot.className = 'db-dot ' + (hasDrive && mode === 'browser' ? 'supabase' : mode);
+    const hasGh = Boolean(window.GitHubReleasesClient && window.GitHubReleasesClient.isUploadReady());
+    const hasDrive = !hasGh && Boolean(window.GoogleDriveClient && window.GoogleDriveClient.isConfigured());
+    els.dbStatusDot.className = 'db-dot ' + ((hasGh || hasDrive) && mode === 'browser' ? 'supabase' : mode);
     let label = mode === 'supabase' ? 'Supabase' : mode === 'sqlite' ? 'Local SQLite' : 'Browser';
-    if (hasDrive) label += ' + Drive';
+    if (hasGh) label += ' + GitHub';
+    else if (hasDrive) label += ' + Drive';
     els.dbStatusText.textContent = label;
   }
 
   function openDbModal() {
     const mode = window.ReleaseStorage.getMode();
     const sbCfg = window.ReleaseStorage.getSupabaseConfig();
+    const ghCfg = window.GitHubReleasesClient ? window.GitHubReleasesClient.getConfig() : null;
     const gdCfg = window.GoogleDriveClient ? window.GoogleDriveClient.getConfig() : null;
+
+    // Populate GitHub Releases tab
+    els.ghRepoInput.value = ghCfg ? ghCfg.repo : 'mongkolsingle10-max/DownloadALL';
+    els.ghTagInput.value = ghCfg ? ghCfg.tag : 'app-files';
+    els.ghTokenInput.value = ghCfg ? ghCfg.token : '';
+    els.ghProxyInput.value = ghCfg ? ghCfg.proxyUrl : '';
+
+    if (ghCfg && ghCfg.token && ghCfg.enabled) {
+      els.ghModeBanner.className = 'db-mode-banner supabase';
+      els.ghModeBanner.textContent = `GitHub Releases ready (${ghCfg.repo} • tag "${ghCfg.tag}"). Uploads up to 2 GB/file go straight to GitHub Releases CDN!`;
+      els.disconnectGhBtn.classList.remove('hidden');
+    } else {
+      els.ghModeBanner.className = 'db-mode-banner';
+      els.ghModeBanner.textContent = `Repo "${ghCfg ? ghCfg.repo : 'mongkolsingle10-max/DownloadALL'}" is linked for Sync. Add your GitHub Personal Access Token below to enable direct 2 GB uploads.`;
+      els.disconnectGhBtn.classList.add('hidden');
+    }
 
     // Populate Supabase tab
     els.sbUrlInput.value = sbCfg ? sbCfg.url : '';
@@ -1004,6 +1061,50 @@
 
   function closeDbModal() {
     els.dbModal.classList.add('hidden');
+  }
+
+  async function handleSaveGitHubSettings(e) {
+    e.preventDefault();
+    const repo = els.ghRepoInput.value.trim();
+    const tag = els.ghTagInput.value.trim() || 'app-files';
+    const token = els.ghTokenInput.value.trim();
+    const proxyUrl = els.ghProxyInput.value.trim();
+
+    if (!repo) {
+      showToast('Please enter your GitHub repository (owner/repo).', 'error');
+      return;
+    }
+
+    els.saveGhSettingsBtn.disabled = true;
+    els.saveGhSettingsBtn.textContent = 'Testing...';
+    try {
+      const info = await window.GitHubReleasesClient.testConnection({ repo, tag, token, proxyUrl });
+      window.GitHubReleasesClient.saveConfig({ repo: info.fullName, tag, token, proxyUrl, enabled: Boolean(token) });
+      updateDbStatusIndicator();
+      if (token && !info.canPush) {
+        showToast(`Connected to ${info.fullName}, but this token lacks Contents write permission.`, 'error');
+      } else if (token) {
+        showToast(`Connected to GitHub Releases (${info.fullName})! Ready to upload up to 2 GB/file.`, 'success');
+      } else {
+        showToast(`Saved repo ${info.fullName}. Add a GitHub token to enable uploads.`, 'info');
+      }
+      openDbModal();
+    } catch (err) {
+      console.error(err);
+      showToast(err && err.message ? err.message : 'GitHub connection test failed.', 'error');
+    } finally {
+      els.saveGhSettingsBtn.disabled = false;
+      els.saveGhSettingsBtn.textContent = 'Save & Test GitHub';
+    }
+  }
+
+  function handleDisconnectGitHub() {
+    if (window.GitHubReleasesClient) {
+      window.GitHubReleasesClient.clearTokenAndDisable();
+    }
+    updateDbStatusIndicator();
+    openDbModal();
+    showToast('Cleared GitHub token from this browser.', 'info');
   }
 
   async function handleSaveGDriveSettings(e) {
@@ -1084,6 +1185,9 @@
     const url = els.sbUrlInput.value.trim();
     const anonKey = els.sbKeyInput.value.trim();
     const bucket = els.sbBucketInput.value.trim() || 'app-releases';
+    const ghRepo = els.ghRepoInput.value.trim() || 'mongkolsingle10-max/DownloadALL';
+    const ghTag = els.ghTagInput.value.trim() || 'app-files';
+    const ghProxy = els.ghProxyInput.value.trim();
     const gdClientId = els.gdClientIdInput.value.trim();
     const gdFolderId = window.GoogleDriveClient
       ? window.GoogleDriveClient.extractFolderId(els.gdFolderInput.value.trim())
@@ -1093,6 +1197,9 @@
       `  SUPABASE_URL: '${url}',\n` +
       `  SUPABASE_ANON_KEY: '${anonKey}',\n` +
       `  SUPABASE_BUCKET: '${bucket}',\n` +
+      `  GITHUB_REPO: '${ghRepo}',\n` +
+      `  GITHUB_RELEASE_TAG: '${ghTag}',\n` +
+      `  GITHUB_UPLOAD_PROXY_URL: '${ghProxy}',\n` +
       `  GOOGLE_CLIENT_ID: '${gdClientId}',\n` +
       `  GOOGLE_DRIVE_FOLDER_ID: '${gdFolderId}'\n` +
       `};\n`;
