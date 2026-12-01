@@ -608,6 +608,11 @@ body {
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
+.action-icon-btn svg,
+.release-name-btn svg {
+  pointer-events: none;
+}
+
 .action-icon-btn:hover {
   background-color: #eef2f7;
   color: var(--text-primary);

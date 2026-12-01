@@ -734,9 +734,11 @@
 
   async function confirmDelete() {
     if (!state.pendingDeleteId) return;
-    const target = state.releases.find((r) => r.id === state.pendingDeleteId);
+    const idToDelete = state.pendingDeleteId;
+    const target = state.releases.find((r) => String(r.id) === String(idToDelete));
+    els.confirmDeleteBtn.disabled = true;
     try {
-      await window.ReleaseStorage.deleteRelease(state.pendingDeleteId);
+      await window.ReleaseStorage.deleteRelease(idToDelete);
       state.releases = await window.ReleaseStorage.getReleases();
       closeDeleteModal();
       renderTable();
@@ -745,7 +747,10 @@
       }
     } catch (err) {
       console.error(err);
-      showToast('Failed to delete release from database.', 'error');
+      closeDeleteModal();
+      showToast(err && err.message ? err.message : 'Failed to delete release from database.', 'error');
+    } finally {
+      els.confirmDeleteBtn.disabled = false;
     }
   }
 

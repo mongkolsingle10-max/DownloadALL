@@ -23,9 +23,11 @@ if ($Reset -and (Test-Path $DbPath)) {
 $schemaSql = [System.IO.File]::ReadAllText($SchemaPath, $Utf8NoBom)
 [SqliteNative]::ExecScript($DbPath, $schemaSql)
 
+$seededRows = [SqliteNative]::Query($DbPath, "SELECT value FROM app_meta WHERE key = 'initial_seeded' LIMIT 1;", $null)
+$alreadySeeded = ($seededRows.Count -gt 0 -and $seededRows[0]["value"] -eq "1")
 $existingCount = ([SqliteNative]::Query($DbPath, "SELECT COUNT(*) AS cnt FROM releases;", $null))[0]["cnt"]
 
-if ($existingCount -eq 0 -and (Test-Path $SeedPath)) {
+if (-not $alreadySeeded -and $existingCount -eq 0 -and (Test-Path $SeedPath)) {
     $seedJson = [System.IO.File]::ReadAllText($SeedPath, $Utf8NoBom)
     $seed = $seedJson | ConvertFrom-Json
 
@@ -81,7 +83,11 @@ INSERT OR IGNORE INTO releases (
 "@, $p) | Out-Null
     }
 
+    [SqliteNative]::ExecuteNonQuery($DbPath, "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('initial_seeded', '1');", $null) | Out-Null
     Write-Host "Created SQLite database and seeded $($seed.releases.Count) releases + $($seed.media_files.Count) media_files at $DbPath" -ForegroundColor Green
 } else {
+    if (-not $alreadySeeded) {
+        [SqliteNative]::ExecuteNonQuery($DbPath, "INSERT OR REPLACE INTO app_meta (key, value) VALUES ('initial_seeded', '1');", $null) | Out-Null
+    }
     Write-Host "SQLite database ready ($existingCount releases) at $DbPath" -ForegroundColor Cyan
 }

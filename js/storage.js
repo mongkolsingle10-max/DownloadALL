@@ -15,6 +15,25 @@
   let dbInfo = null;
   let activeSb = null; // { url, anonKey, bucket, fromFile }
   let dbPromise = null;
+  let memoryReleases = null;
+  let memoryMedia = null;
+
+  function safeStorageGet(key) {
+    try {
+      return localStorage.getItem(key);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function safeStorageSet(key, val) {
+    try {
+      localStorage.setItem(key, val);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   function formatBytes(bytes) {
     if (!bytes || isNaN(bytes)) return '';
@@ -275,16 +294,20 @@
       return Array.isArray(data) ? data : [];
     }
 
-    const raw = localStorage.getItem(KEY_RELEASES);
-    if (!raw) {
+    const raw = safeStorageGet(KEY_RELEASES);
+    if (raw === null) {
+      if (memoryReleases !== null) return JSON.parse(JSON.stringify(memoryReleases));
       const seeded = JSON.parse(JSON.stringify(window.SEED_RELEASES || []));
-      localStorage.setItem(KEY_RELEASES, JSON.stringify(seeded));
+      memoryReleases = JSON.parse(JSON.stringify(seeded));
+      safeStorageSet(KEY_RELEASES, JSON.stringify(seeded));
       return seeded;
     }
     try {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      memoryReleases = Array.isArray(parsed) ? parsed : [];
+      return JSON.parse(JSON.stringify(memoryReleases));
     } catch (_) {
-      return [];
+      return memoryReleases ? JSON.parse(JSON.stringify(memoryReleases)) : [];
     }
   }
 
@@ -319,7 +342,8 @@
       createdAt: new Date().toISOString()
     });
     list.unshift(record);
-    localStorage.setItem(KEY_RELEASES, JSON.stringify(list));
+    memoryReleases = list;
+    safeStorageSet(KEY_RELEASES, JSON.stringify(list));
     return record;
   }
 
@@ -335,7 +359,10 @@
         }),
         body: JSON.stringify(body)
       });
-      return Array.isArray(rows) && rows[0] ? mapReleaseFromDb(rows[0]) : Object.assign({ id }, payload);
+      if (!Array.isArray(rows) || rows.length === 0) {
+        throw new Error('Supabase did not update this row — check RLS UPDATE policy in supabase_schema.sql.');
+      }
+      return mapReleaseFromDb(rows[0]);
     }
 
     if (mode === 'sqlite') {
@@ -352,7 +379,8 @@
     const idx = list.findIndex((r) => r.id === id);
     if (idx !== -1) {
       list[idx] = Object.assign({}, list[idx], payload, { id });
-      localStorage.setItem(KEY_RELEASES, JSON.stringify(list));
+      memoryReleases = list;
+      safeStorageSet(KEY_RELEASES, JSON.stringify(list));
       return list[idx];
     }
     return payload;
@@ -360,10 +388,15 @@
 
   async function deleteRelease(id) {
     if (mode === 'supabase' && activeSb) {
-      await sbRequest(activeSb, '/rest/v1/releases?id=eq.' + encodeURIComponent(id), {
+      const rows = await sbRequest(activeSb, '/rest/v1/releases?id=eq.' + encodeURIComponent(id), {
         method: 'DELETE',
-        headers: sbHeaders(activeSb)
+        headers: sbHeaders(activeSb, {
+          Prefer: 'return=representation'
+        })
       });
+      if (!Array.isArray(rows) || rows.length === 0) {
+        throw new Error('Supabase blocked delete (0 rows deleted) — please run the RLS policy SQL from database/supabase_schema.sql.');
+      }
       return true;
     }
 
@@ -376,8 +409,9 @@
     }
 
     const list = await getReleases();
-    const updated = list.filter((r) => r.id !== id);
-    localStorage.setItem(KEY_RELEASES, JSON.stringify(updated));
+    const updated = list.filter((r) => String(r.id) !== String(id));
+    memoryReleases = updated;
+    safeStorageSet(KEY_RELEASES, JSON.stringify(updated));
     return true;
   }
 
@@ -397,16 +431,20 @@
       return Array.isArray(data) ? data : [];
     }
 
-    const raw = localStorage.getItem(KEY_MEDIA);
-    if (!raw) {
+    const raw = safeStorageGet(KEY_MEDIA);
+    if (raw === null) {
+      if (memoryMedia !== null) return JSON.parse(JSON.stringify(memoryMedia));
       const seeded = JSON.parse(JSON.stringify(window.SEED_MEDIA || []));
-      localStorage.setItem(KEY_MEDIA, JSON.stringify(seeded));
+      memoryMedia = JSON.parse(JSON.stringify(seeded));
+      safeStorageSet(KEY_MEDIA, JSON.stringify(seeded));
       return seeded;
     }
     try {
-      return JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      memoryMedia = Array.isArray(parsed) ? parsed : [];
+      return JSON.parse(JSON.stringify(memoryMedia));
     } catch (_) {
-      return [];
+      return memoryMedia ? JSON.parse(JSON.stringify(memoryMedia)) : [];
     }
   }
 
@@ -626,8 +664,9 @@
     }
 
     const list = await getMedia();
-    const updated = list.filter((m) => m.id !== mediaItem.id);
-    localStorage.setItem(KEY_MEDIA, JSON.stringify(updated));
+    const updated = list.filter((m) => String(m.id) !== String(mediaItem.id));
+    memoryMedia = updated;
+    safeStorageSet(KEY_MEDIA, JSON.stringify(updated));
     if (!mediaItem.isSeed) {
       try {
         await idbDeleteFile(mediaItem.id);
