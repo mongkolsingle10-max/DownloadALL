@@ -1006,13 +1006,15 @@
     els.ghTokenInput.value = ghCfg ? ghCfg.token : '';
     els.ghProxyInput.value = ghCfg ? ghCfg.proxyUrl : '';
 
-    if (ghCfg && ghCfg.token && ghCfg.enabled) {
+    if (ghCfg && ghCfg.enabled && (ghCfg.proxyUrl || ghCfg.token)) {
       els.ghModeBanner.className = 'db-mode-banner supabase';
-      els.ghModeBanner.textContent = `GitHub Releases ready (${ghCfg.repo} • tag "${ghCfg.tag}"). Uploads up to 2 GB/file go straight to GitHub Releases CDN!`;
-      els.disconnectGhBtn.classList.remove('hidden');
+      els.ghModeBanner.textContent = ghCfg.proxyUrl && !ghCfg.token
+        ? `Connected via Cloudflare Worker (${ghCfg.repo} • encrypted server token active). Click Upload to publish directly to GitHub Releases!`
+        : `GitHub Releases ready (${ghCfg.repo} • tag "${ghCfg.tag}"). Uploads go straight to GitHub Releases CDN!`;
+      els.disconnectGhBtn.classList.toggle('hidden', !ghCfg.token);
     } else {
       els.ghModeBanner.className = 'db-mode-banner';
-      els.ghModeBanner.textContent = `Repo "${ghCfg ? ghCfg.repo : 'mongkolsingle10-max/DownloadALL'}" is linked for Sync. Add your GitHub Personal Access Token below to enable direct 2 GB uploads.`;
+      els.ghModeBanner.textContent = `Repo "${ghCfg ? ghCfg.repo : 'mongkolsingle10-max/DownloadALL'}" is linked for Sync. Add your Worker URL or GitHub Token below to enable uploads.`;
       els.disconnectGhBtn.classList.add('hidden');
     }
 
@@ -1079,14 +1081,12 @@
     els.saveGhSettingsBtn.textContent = 'Testing...';
     try {
       const info = await window.GitHubReleasesClient.testConnection({ repo, tag, token, proxyUrl });
-      window.GitHubReleasesClient.saveConfig({ repo: info.fullName, tag, token, proxyUrl, enabled: Boolean(token) });
+      window.GitHubReleasesClient.saveConfig({ repo: info.fullName, tag, token, proxyUrl, enabled: Boolean(token || proxyUrl) });
       updateDbStatusIndicator();
-      if (token && !info.canPush) {
-        showToast(`Connected to ${info.fullName}, but this token lacks Contents write permission.`, 'error');
-      } else if (token) {
-        showToast(`Connected to GitHub Releases (${info.fullName})! Ready to upload up to 2 GB/file.`, 'success');
+      if (!info.canPush) {
+        showToast(`Connected to ${info.fullName}, but write token is missing or lacks permission.`, 'error');
       } else {
-        showToast(`Saved repo ${info.fullName}. Add a GitHub token to enable uploads.`, 'info');
+        showToast(`Connected to GitHub Releases (${info.fullName})! Ready to upload directly.`, 'success');
       }
       openDbModal();
     } catch (err) {

@@ -1,10 +1,8 @@
 // GitHub Releases File Storage Client
-// - Free unlimited storage, up to 2 GB per file (APK / IPA / ZIP / EXE / DMG)
-// - Public direct CDN downloads (no login needed for users downloading apps)
-// - Sync/list assets works directly in any browser (api.github.com supports CORS)
-// - Delete assets works directly in any browser with a GitHub Personal Access Token
-// - Upload streams via local server proxy (/api/github/upload) OR a free Cloudflare Worker proxy
-//   (because GitHub's uploads.github.com does not return browser CORS headers)
+// - Free unlimited total storage, fast GitHub CDN public downloads (no login needed to download)
+// - Uses your Cloudflare Worker bridge (with encrypted server-side GITHUB_TOKEN secret) automatically
+//   so uploading & deleting APKs/ZIPs works straight from the hosted website with zero browser token needed!
+// - Also supports optional local server.ps1 proxy (/api/github/upload) for files up to 2 GB when a local PAT is provided.
 
 (function () {
   const KEY_GH_CFG = 'ram_github_releases_config_v1';
@@ -46,7 +44,9 @@
 
   function saveConfig(rawCfg) {
     const norm = normalizeConfig(rawCfg);
-    if (!norm) throw new Error('Please enter a valid GitHub repo in format owner/repo (e.g. mongkolsingle10-max/DownloadALL).');
+    if (!norm) {
+      throw new Error('Please enter a valid GitHub repo in format owner/repo (e.g. mongkolsingle10-max/DownloadALL).');
+    }
     localStorage.setItem(KEY_GH_CFG, JSON.stringify(norm));
     return norm;
   }
@@ -62,7 +62,7 @@
 
   function isUploadReady() {
     const cfg = getConfig();
-    return Boolean(cfg && cfg.enabled && cfg.repo && cfg.token);
+    return Boolean(cfg && cfg.enabled && cfg.repo && (cfg.proxyUrl || cfg.token));
   }
 
   function hasRepo() {
@@ -75,16 +75,17 @@
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28'
     };
-    if (token) {
-      h.Authorization = 'Bearer ' + token;
-    }
+    if (token) h.Authorization = 'Bearer ' + token;
     return Object.assign(h, extra || {});
   }
 
   async function ghApi(path, options, token) {
-    const res = await fetch('https://api.github.com' + path, Object.assign({}, options, {
-      headers: ghHeaders(token, options && options.headers)
-    }));
+    const res = await fetch(
+      'https://api.github.com' + path,
+      Object.assign({}, options, {
+        headers: ghHeaders(token, options && options.headers)
+      })
+    );
     if (!res.ok) {
       let msg = res.statusText;
       try {
@@ -99,7 +100,7 @@
     return await res.json();
   }
 
-  async function ensureRelease(cfg) {
+  async function ensureReleaseDirect(cfg) {
     const tag = cfg.tag || 'app-files';
     try {
       return await ghApi(`/repos/${cfg.repo}/releases/tags/${encodeURIComponent(tag)}`, { method: 'GET' }, cfg.token);
@@ -107,7 +108,6 @@
       if (err.status !== 404) throw err;
     }
 
-    // Create the release tag automatically if it doesn't exist yet
     return await ghApi(
       `/repos/${cfg.repo}/releases`,
       {
@@ -139,58 +139,20 @@
     return '';
   }
 
-  async function resolveUploadEndpoint(cfg) {
-    // Prefer local streaming proxy on localhost:8080 (supports up to 2 GB/file),
-    // otherwise use the deployed Cloudflare Worker proxy (supports hosted GitHub Pages / Vercel / Netlify).
-    const localProxy = await detectLocalUploadProxy();
-    if (localProxy) return localProxy;
-    if (cfg.proxyUrl) return cfg.proxyUrl;
-    return '';
-  }
-
-  async function uploadAsset(file, onProgress) {
-    const cfg = getConfig();
-    if (!cfg || !cfg.repo) {
-      throw new Error('GitHub repository is not configured.');
-    }
-    if (!cfg.token) {
-      throw new Error('Please add your GitHub Personal Access Token in Cloud Settings -> GitHub Releases.');
-    }
-
-    const proxyEndpoint = await resolveUploadEndpoint(cfg);
-    if (!proxyEndpoint) {
-      throw new Error(
-        'GitHub blocks direct browser uploads (CORS) to uploads.github.com. Run via start.bat (localhost:8080) OR add a free Cloudflare Worker Upload Proxy URL in GitHub Releases settings (see GITHUB_RELEASES_SETUP.md).'
-      );
-    }
-
-    const release = await ensureRelease(cfg);
-
-    // GitHub asset names must be unique within a release; append short suffix if duplicate exists
-    let assetName = file.name.replace(/[^\w.\-\s()]/g, '_');
-    const existingAssets = Array.isArray(release.assets) ? release.assets : [];
-    const duplicate = existingAssets.find((a) => a.name.toLowerCase() === assetName.toLowerCase());
-    if (duplicate) {
-      const dot = assetName.lastIndexOf('.');
-      const suffix = '-' + Date.now().toString(36).slice(-4);
-      assetName = dot > 0 ? assetName.slice(0, dot) + suffix + assetName.slice(dot) : assetName + suffix;
-    }
-
-    const uploadTargetUrl = `https://uploads.github.com/repos/${cfg.repo}/releases/${release.id}/assets?name=${encodeURIComponent(assetName)}`;
+  async function uploadViaWorker(cfg, file, onProgress) {
     const contentType = file.type || 'application/octet-stream';
+    const target =
+      `${cfg.proxyUrl}/upload?name=${encodeURIComponent(file.name)}&tag=${encodeURIComponent(cfg.tag || 'app-files')}`;
 
     const uploadedAsset = await new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      const target =
-        proxyEndpoint +
-        (proxyEndpoint.includes('?') ? '&' : '?') +
-        'upload_url=' +
-        encodeURIComponent(uploadTargetUrl);
-
       xhr.open('POST', target, true);
       xhr.setRequestHeader('Content-Type', contentType);
-      xhr.setRequestHeader('X-GitHub-Token', cfg.token);
-      xhr.setRequestHeader('X-Upload-Url', uploadTargetUrl);
+      xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+      xhr.setRequestHeader('X-Release-Tag', cfg.tag || 'app-files');
+      if (cfg.token) {
+        xhr.setRequestHeader('X-GitHub-Token', cfg.token);
+      }
 
       xhr.upload.onprogress = (ev) => {
         if (ev.lengthComputable && typeof onProgress === 'function') {
@@ -203,7 +165,7 @@
           try {
             resolve(JSON.parse(xhr.responseText));
           } catch (_) {
-            reject(new Error('Invalid JSON response from GitHub upload proxy.'));
+            reject(new Error('Invalid JSON response from GitHub upload Worker.'));
           }
         } else {
           let detail = xhr.responseText || xhr.statusText;
@@ -215,19 +177,83 @@
         }
       };
 
-      xhr.onerror = () => reject(new Error('Network/CORS error connecting to GitHub upload proxy.'));
+      xhr.onerror = () => reject(new Error('Network error while uploading to GitHub Releases Worker.'));
       xhr.send(file);
     });
 
     return {
       assetId: String(uploadedAsset.id),
-      name: uploadedAsset.name || assetName,
+      name: uploadedAsset.name || file.name,
       sizeBytes: Number(uploadedAsset.size || file.size || 0),
       mimeType: uploadedAsset.content_type || contentType,
       url: uploadedAsset.browser_download_url,
-      releaseTag: release.tag_name || cfg.tag,
+      releaseTag: uploadedAsset.releaseTag || cfg.tag || 'app-files',
       uploadedAt: uploadedAsset.created_at || new Date().toISOString()
     };
+  }
+
+  async function uploadAsset(file, onProgress) {
+    const cfg = getConfig();
+    if (!cfg || !cfg.repo) {
+      throw new Error('GitHub repository is not configured.');
+    }
+
+    // For files > 95 MB on localhost:8080 with a local PAT, use local server.ps1 proxy (supports up to 2 GB!)
+    const isLargeFile = file.size > 95 * 1024 * 1024;
+    if (cfg.token && (isLargeFile || !cfg.proxyUrl)) {
+      const localProxy = await detectLocalUploadProxy();
+      if (localProxy) {
+        const release = await ensureReleaseDirect(cfg);
+        let assetName = file.name.replace(/[^\w.\-\s()]/g, '_');
+        const existingAssets = Array.isArray(release.assets) ? release.assets : [];
+        if (existingAssets.some((a) => a.name.toLowerCase() === assetName.toLowerCase())) {
+          const dot = assetName.lastIndexOf('.');
+          const suffix = '-' + Date.now().toString(36).slice(-4);
+          assetName = dot > 0 ? assetName.slice(0, dot) + suffix + assetName.slice(dot) : assetName + suffix;
+        }
+        const uploadTargetUrl = `https://uploads.github.com/repos/${cfg.repo}/releases/${release.id}/assets?name=${encodeURIComponent(assetName)}`;
+        const contentType = file.type || 'application/octet-stream';
+
+        const uploadedAsset = await new Promise((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', localProxy + '?upload_url=' + encodeURIComponent(uploadTargetUrl), true);
+          xhr.setRequestHeader('Content-Type', contentType);
+          xhr.setRequestHeader('X-GitHub-Token', cfg.token);
+          xhr.setRequestHeader('X-Upload-Url', uploadTargetUrl);
+          xhr.upload.onprogress = (ev) => {
+            if (ev.lengthComputable && typeof onProgress === 'function') {
+              onProgress(Math.round((ev.loaded / ev.total) * 100), ev.loaded, ev.total);
+            }
+          };
+          xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+              resolve(JSON.parse(xhr.responseText));
+            } else {
+              reject(new Error(`GitHub Release upload failed (${xhr.status}): ${xhr.responseText || xhr.statusText}`));
+            }
+          };
+          xhr.onerror = () => reject(new Error('Network error on local GitHub upload proxy.'));
+          xhr.send(file);
+        });
+
+        return {
+          assetId: String(uploadedAsset.id),
+          name: uploadedAsset.name || assetName,
+          sizeBytes: Number(uploadedAsset.size || file.size || 0),
+          mimeType: uploadedAsset.content_type || contentType,
+          url: uploadedAsset.browser_download_url,
+          releaseTag: release.tag_name || cfg.tag,
+          uploadedAt: uploadedAsset.created_at || new Date().toISOString()
+        };
+      }
+    }
+
+    // Default: Stream through your Cloudflare Worker (uses encrypted server-side GITHUB_TOKEN automatically!)
+    if (cfg.proxyUrl) {
+      return await uploadViaWorker(cfg, file, onProgress);
+    }
+
+    throw new Error('Configure a Cloudflare Worker Upload Proxy URL or local GitHub Token in Cloud Settings -> GitHub Releases.');
   }
 
   async function listAllReleaseAssets() {
@@ -235,7 +261,17 @@
     if (!cfg || !cfg.repo) {
       throw new Error('Please configure your GitHub repo (owner/repo) first.');
     }
-    const releases = await ghApi(`/repos/${cfg.repo}/releases?per_page=30`, { method: 'GET' }, cfg.token);
+
+    let releases;
+    if (cfg.proxyUrl) {
+      const headers = cfg.token ? { 'X-GitHub-Token': cfg.token } : {};
+      const res = await fetch(cfg.proxyUrl + '/releases', { headers, cache: 'no-store' });
+      if (!res.ok) throw new Error(`GitHub Releases sync failed (${res.status})`);
+      releases = await res.json();
+    } else {
+      releases = await ghApi(`/repos/${cfg.repo}/releases?per_page=30`, { method: 'GET' }, cfg.token);
+    }
+
     const results = [];
     if (Array.isArray(releases)) {
       for (const rel of releases) {
@@ -258,18 +294,45 @@
 
   async function deleteAsset(assetId) {
     const cfg = getConfig();
-    if (!cfg || !cfg.repo || !cfg.token || !assetId) return;
-    await ghApi(`/repos/${cfg.repo}/releases/assets/${encodeURIComponent(assetId)}`, { method: 'DELETE' }, cfg.token);
+    if (!cfg || !assetId) return;
+
+    if (cfg.proxyUrl) {
+      const headers = cfg.token ? { 'X-GitHub-Token': cfg.token } : {};
+      const res = await fetch(`${cfg.proxyUrl}/assets/${encodeURIComponent(assetId)}`, {
+        method: 'DELETE',
+        headers
+      });
+      if (!res.ok) throw new Error(`GitHub asset delete failed (${res.status})`);
+      return;
+    }
+
+    if (cfg.repo && cfg.token) {
+      await ghApi(`/repos/${cfg.repo}/releases/assets/${encodeURIComponent(assetId)}`, { method: 'DELETE' }, cfg.token);
+    }
   }
 
   async function testConnection(rawCfg) {
     const cfg = normalizeConfig(rawCfg);
     if (!cfg) throw new Error('Enter a valid GitHub repo (e.g. mongkolsingle10-max/DownloadALL).');
+
+    if (cfg.proxyUrl) {
+      const res = await fetch(cfg.proxyUrl + '/health', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`Cloudflare Worker returned HTTP ${res.status}`);
+      const health = await res.json();
+      return {
+        fullName: health.repo || cfg.repo,
+        isPrivate: false,
+        canPush: Boolean(health.hasServerToken || cfg.token),
+        viaWorker: true
+      };
+    }
+
     const repoInfo = await ghApi(`/repos/${cfg.repo}`, { method: 'GET' }, cfg.token);
     return {
       fullName: repoInfo.full_name,
       isPrivate: Boolean(repoInfo.private),
-      canPush: Boolean(repoInfo.permissions && repoInfo.permissions.push)
+      canPush: Boolean(repoInfo.permissions && repoInfo.permissions.push),
+      viaWorker: false
     };
   }
 
@@ -279,7 +342,6 @@
     clearTokenAndDisable,
     isUploadReady,
     hasRepo,
-    resolveUploadEndpoint,
     uploadAsset,
     listAllReleaseAssets,
     deleteAsset,
