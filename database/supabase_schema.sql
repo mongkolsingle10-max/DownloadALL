@@ -60,7 +60,11 @@ CREATE TRIGGER trg_releases_updated_at
     FOR EACH ROW
     EXECUTE FUNCTION public.set_updated_at();
 
--- 5. Enable Row Level Security (RLS) & Allow CRUD from Hosted Website
+-- 5. Grant Table Privileges & Enable Row Level Security (RLS)
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.media_files TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.releases TO anon, authenticated;
+
 ALTER TABLE public.media_files ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.releases ENABLE ROW LEVEL SECURITY;
 
